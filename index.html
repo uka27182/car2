@@ -64,16 +64,16 @@
     }
     .lanes .blocked { background: #ffe28e; color: #25241c; }
     .speed {
-      position: absolute;
-      bottom: max(15px, env(safe-area-inset-bottom));
-      left: 50%;
-      transform: translateX(-50%);
-      background: #172725f5;
-      border: 1px solid var(--edge);
-      border-radius: 50px;
-      padding: 6px 16px;
-      white-space: nowrap;
+      display: flex;
+      align-items: baseline;
+      align-self: stretch;
+      gap: 5px;
+      padding: 6px 12px;
+      border-left: 1px solid var(--edge);
     }
+    .instruments { display: flex; align-items: center; border: 1px solid var(--edge); border-radius: 12px; background: #172725eb; overflow: hidden; }
+    .instruments .clock { min-width: 0; border: 0; padding: 5px 12px; background: transparent; box-shadow: none; }
+    .instruments .speed { align-items: center; }
     #speed { font-size: 1.4rem; font-weight: 800; color: var(--lime); }
     .speed small { color: var(--muted); }
     #impact {
@@ -141,9 +141,14 @@
     .value { display: block; font-size: 1.25rem; font-weight: 800; color: var(--lime); }
     @media (max-aspect-ratio: 1/1) {
       .overlay { justify-items: center; padding-left: max(18px, env(safe-area-inset-left)); }
-      .panel { margin: 0; }
+      .panel { margin: 0; align-self: end; margin-bottom: max(8px, env(safe-area-inset-bottom)); }
+      .warning { top: max(68px, calc(env(safe-area-inset-top) + 56px)); }
+      .overlay { background: linear-gradient(0deg, #10252280, transparent 70%); }
     }
     @media (max-height: 480px) {
+      .warning { top: max(10px, env(safe-area-inset-top)); }
+      .steer button { height: 48px; width: 58px; }
+      #impact { bottom: max(12px, env(safe-area-inset-bottom)); }
       .panel { padding: 14px 18px; }
       h1 { font-size: 2.45rem; }
       .panel p { margin: 8px 0; }
@@ -156,7 +161,10 @@
     <canvas id="road" aria-label="Трасса с тремя полосами"></canvas>
     <div id="hud" class="hud" hidden>
       <div class="top">
-        <div class="clock"><span class="caption">Время</span><span id="time">1:00</span></div>
+        <div class="instruments">
+          <div class="clock" aria-label="Оставшееся время"><span id="time">1:00</span></div>
+          <div class="speed"><span id="speed">88</span> <small>км/ч</small></div>
+        </div>
         <button id="pause" type="button" aria-label="Пауза">Ⅱ</button>
       </div>
       <div id="warning" class="warning" role="status" hidden>
@@ -164,7 +172,6 @@
         <span id="warning-label" class="caption"></span>
       </div>
       <div id="impact" role="status" hidden></div>
-      <div class="speed"><span id="speed">88</span> <small>км/ч</small></div>
       <div class="steer">
         <button type="button" id="left" aria-label="Перестроиться влево">‹</button>
         <button type="button" id="right" aria-label="Перестроиться вправо">›</button>
@@ -182,7 +189,7 @@
         </div>
         <button id="primary" class="primary" type="button">Начать заезд</button>
         <button id="retry" class="secondary" type="button" hidden>Начать заново</button>
-        <p id="controls" class="help">Свайп или экранные кнопки. На клавиатуре — стрелки или A / D.</p>
+        <p id="controls" class="help">Коснитесь левой или правой половины экрана либо смахните в нужную сторону. На клавиатуре — стрелки или A / D.</p>
       </section>
     </div>
   </main>
@@ -194,7 +201,7 @@
     const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
     const signLanes = [...document.querySelectorAll('.lanes span')];
     const duration = 60;
-    const contact = 12;
+    const contact = 21;
     const far = 410;
     const roadHalf = 6.9;
     const laneWidth = roadHalf * 2 / 3;
@@ -206,15 +213,13 @@
       car: { hit: 'Столкновение' }
     };
     const opening = [
-      { type: 'rock', lane: 0, at: 100 },
-      { type: 'rough', lane: 1, at: 214 },
-      { type: 'car', lane: -1, at: 333 },
-      { type: 'rock', lane: 1, at: 450 },
-      { type: 'rough', lane: -1, at: 576 }
+      { type: 'rock', lane: 0, at: 100, length: 1.6 },
+      { type: 'rough', lane: 1, at: 210, length: 18 },
+      { type: 'rough', lane: -1, at: 347, length: 49 },
+      { type: 'rock', lane: 1, at: 504, length: 1.6 }
     ];
-    const types = Object.keys(hazards);
     const number = new Intl.NumberFormat('ru-RU');
-    const viewport = { width: 0, height: 0, horizon: 0, depth: 0, focal: 0, cockpitScale: 1, background: null };
+    const viewport = {};
     const state = {
       mode: 'ready', speed: 0, lane: 0, targetLane: 0, distance: 0, elapsed: 0,
       speedSum: 0, hits: 0, cleanTime: 0, shake: 0, feedbackUntil: 0,
@@ -226,13 +231,18 @@
       catch { return 0; }
     }
 
-    function generateTraffic() {
+    function generateRoad() {
       while (state.nextAt < state.distance + far + 80) {
+        const rough = Math.random() < .58;
+        const length = rough ? Math.round(14 + Math.random() * 48) : 1.6;
         const lane = Math.floor(Math.random() * 3) - 1;
-        const type = types[Math.floor(Math.random() * types.length)];
-        state.objects.push({ type, lane, at: state.nextAt });
-        state.nextAt += 104 + Math.random() * 36;
+        state.objects.push({ type: rough ? 'rough' : 'rock', lane, at: state.nextAt, length });
+        state.nextAt += length + 90 + Math.random() * 55;
       }
+    }
+
+    function newRival(at, lane) {
+      return { type: 'car', at, lane, targetLane: lane, speed: 13 + Math.random() * 9, color: Math.random() < .5 ? 'amber' : 'blue' };
     }
 
     function resetRace() {
@@ -241,13 +251,14 @@
       Object.assign(state, {
         speed: startingSpeed, lane: 0, targetLane: 0, distance: 0, elapsed: 0, speedSum: 0,
         hits: 0, cleanTime: 0, shake: 0, feedbackUntil: 0, warning: null,
-        objects: opening.map(object => ({ ...object })), nextAt: 692
+        objects: opening.map(object => ({ ...object })), nextAt: 630,
+        rivals: [newRival(65, -1), newRival(168, 1)], roadSpeed: startingSpeed, onRough: false
       });
       ui.warning.hidden = true;
       ui.impact.hidden = true;
       ui.time.textContent = '1:00';
       ui.speed.textContent = startingSpeed;
-      generateTraffic();
+      generateRoad();
     }
 
     function setMode(mode) {
@@ -303,7 +314,7 @@
     }
 
     function objectDistance(object) {
-      return object.at + (object.travelled || 0) - state.distance;
+      return object.at - state.distance;
     }
 
     function collide(object) {
@@ -317,7 +328,7 @@
 
     function updateWarning() {
       const obstacle = state.objects.find(object =>
-        !object.passed && object.type !== 'car' && objectDistance(object) <= 94);
+        objectDistance(object) > contact && objectDistance(object) <= 94);
       if (state.warning === obstacle) return;
       state.warning = obstacle;
       ui.warning.hidden = !obstacle;
@@ -332,33 +343,73 @@
       ui['warning-label'].textContent = `${hazard.label} ${laneName}`;
     }
 
-    function update(dt) {
-      const tick = Math.min(dt, duration - state.elapsed);
+    function updateRival(car, leader, tick) {
+      // Keep successive overtakes separated even when the following car cruises faster.
+      const speed = leader ? Math.min(car.speed, leader.speed + Math.max(0, leader.at - car.at - 45) * .28) : car.speed;
+      car.at += speed * tick;
+      const obstruction = state.objects.find(object => object.lane === car.targetLane &&
+        object.at + object.length >= car.at && object.at < car.at + car.speed * 1.8);
+      if (obstruction) {
+        car.targetLane = car.targetLane === 0 ? (noise(obstruction.at) < .5 ? -1 : 1) : 0;
+      }
+      car.lane += (car.targetLane - car.lane) * (1 - Math.exp(-tick * 2.8));
+      const gap = objectDistance(car) - contact;
+      if (Math.abs(gap) < 3.2 && Math.abs(state.lane - car.lane) < .46 && !car.touching) {
+        collide(car);
+        car.touching = true;
+      }
+      if (Math.abs(gap) > 5 || Math.abs(state.lane - car.lane) > .65) car.touching = false;
+    }
+
+    function updateTraffic(tick) {
+      const [rear, front] = state.rivals;
+      updateRival(front, null, tick);
+      updateRival(rear, front, tick);
+      if (objectDistance(rear) < 4) {
+        const at = Math.max(state.distance + far + 5, front.at + 85 + Math.random() * 65);
+        state.rivals = [front, newRival(at, Math.floor(Math.random() * 3) - 1)];
+      }
+    }
+
+    function step(tick) {
       state.elapsed += tick;
       state.shake = Math.max(0, state.shake - tick * 2.8);
-      state.lane += (state.targetLane - state.lane) * (1 - Math.exp(-tick * 13));
+      state.lane += (state.targetLane - state.lane) * (1 - Math.exp(-tick * 9));
       state.cleanTime += tick;
-      const acceleration = 20 + Math.min(state.cleanTime, 10) * 1.5;
-      state.speed = Math.min(218, state.speed + acceleration * tick);
-      state.distance += state.speed * tick / 3.6;
+      state.speed = Math.min(218, state.speed + (20 + Math.min(state.cleanTime, 10) * 1.5) * tick);
+      state.roadSpeed += (state.speed - state.roadSpeed) * (1 - Math.exp(-tick * 7));
+      state.distance += state.roadSpeed * tick / 3.6;
+      state.onRough = false;
       for (const object of state.objects) {
-        const z = objectDistance(object);
-        if (object.type === 'car' && !object.passed && z > contact && z < 150) {
-          object.travelled = Math.min(31, (object.travelled || 0) + tick * 8);
+        const progress = contact - objectDistance(object);
+        if (progress < 0 || progress > object.length || Math.abs(state.lane - object.lane) >= .5) continue;
+        if (!object.hit) {
+          collide(object);
+          object.hit = true;
         }
-        if (object.passed || objectDistance(object) > contact) continue;
-        object.passed = true;
-        if (Math.abs(state.lane - object.lane) < .43) collide(object);
+        if (object.type === 'rough') {
+          state.onRough = true;
+          state.speed = Math.min(state.speed, 66);
+        }
       }
-      state.objects = state.objects.filter(object => objectDistance(object) > 5);
-      generateTraffic();
+      updateTraffic(tick);
+      state.objects = state.objects.filter(object => objectDistance(object) + object.length > 4);
+      generateRoad();
       state.speedSum += state.speed * tick;
+    }
+
+    function update(dt) {
+      const elapsed = Math.min(dt, duration - state.elapsed);
+      const steps = Math.max(1, Math.ceil(elapsed * 60));
+      for (let i = 0; i < steps; i++) step(elapsed / steps);
       updateWarning();
-      const remaining = Math.ceil(duration - state.elapsed);
-      ui.time.textContent = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
-      ui.speed.textContent = Math.round(state.speed);
+      const remaining = Math.ceil(Math.max(0, duration - state.elapsed));
+      const clock = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
+      if (ui.time.textContent !== clock) ui.time.textContent = clock;
+      const speed = String(Math.round(state.speed));
+      if (ui.speed.textContent !== speed) ui.speed.textContent = speed;
       ui.impact.hidden = state.elapsed >= state.feedbackUntil;
-      if (state.elapsed >= duration) finishRace();
+      if (state.elapsed >= duration - 1e-8) finishRace();
     }
 
     function noise(index) {
@@ -396,16 +447,24 @@
       canvas.width = Math.max(1, Math.round(width * ratio));
       canvas.height = Math.max(1, Math.round(height * ratio));
       ctx.setTransform(canvas.width / Math.max(1, width), 0, 0, canvas.height / Math.max(1, height), 0, 0);
-      const cockpitScale = Math.min(width * .0049, height * .0048, 3.5);
+      const portrait = height >= width;
+      const horizon = height * (portrait ? .28 : .34);
+      const playerY = height * (portrait ? .78 : .84);
       Object.assign(viewport, {
-        width, height, cockpitScale, horizon: height * .42,
-        depth: (height * .58 - 52 * cockpitScale) * contact, focal: width * .83 + height * .16
+        width, height, horizon, depth: (playerY - horizon) * contact,
+        focal: Math.min(width * .91, height * 1.85) * contact / (roadHalf * 2)
       });
       const sky = ctx.createLinearGradient(0, 0, 0, height * .5);
       sky.addColorStop(0, '#54536e');
       sky.addColorStop(.52, '#a47982');
       sky.addColorStop(1, '#ffc58f');
       viewport.background = sky;
+      drawScenery();
+      const backdrop = document.createElement('canvas');
+      backdrop.width = canvas.width;
+      backdrop.height = canvas.height;
+      backdrop.getContext('2d').drawImage(canvas, 0, 0);
+      viewport.backdrop = backdrop;
     }
 
     function course(world) {
@@ -417,25 +476,39 @@
       ctx.fillStyle = background;
       ctx.fillRect(0, 0, width, height);
       const sunX = width * .74;
-      const sunY = height * .245;
+      const sunY = horizon * .54;
       const radius = Math.min(width, height) * .071;
       oval('#ffdcb268', sunX, sunY, radius * 1.13, radius * 1.13);
       oval('#ffe4ae', sunX, sunY, radius, radius);
       for (let i = 0; i < 10; i++) {
         const x = width * (.06 + noise(i + 110) * .87);
-        const y = height * (.08 + noise(i + 20) * .24);
+        const y = horizon * (.12 + noise(i + 20) * .58);
         oval('#ffdbc73c', x, y, width * (.025 + noise(i) * .062), 1 + height * .002);
       }
       for (let layer = 0; layer < 3; layer++) {
         const base = horizon + height * (.025 * layer);
-        const ridge = [-1, base, -1, base - height * .08];
-        for (let i = -1; i < 19; i++) {
-          const x = width * i / 17;
-          const peak = height * (.012 + noise(i + 30 * layer) * (.145 - layer * .022));
-          ridge.push(x, base - peak, x + width * .025, base - peak * .93, x + width * .045, base - peak * .48);
+        const colors = ['#916674', '#a16b6c', '#9d5656'];
+        const faces = ['#876374', '#925e68', '#8e5056'];
+        const stride = Math.max(50, width / 14) * (1 + layer * .17);
+        const ridge = [-stride, height];
+        const peaks = [];
+        for (let i = -1; i <= width / stride + 1; i++) {
+          const x = stride * i;
+          const relief = horizon * (.08 + noise(i + 31 * layer) * .29);
+          const peak = base - relief;
+          ridge.push(x, base - relief * .4, x + stride * .27, peak + relief * .12,
+            x + stride * .38, peak, x + stride * .55, peak + relief * .04,
+            x + stride * .67, peak + relief * .46, x + stride * .82, peak + relief * .52);
+          peaks.push([x, peak, relief]);
         }
-        ridge.push(width + 2, base, width + 2, height + 1, -1, height + 1);
-        polygon(['#916674', '#a16b6c', '#9d5656'][layer], ridge);
+        ridge.push(width + stride * 2, height);
+        polygon(colors[layer], ridge);
+        for (const [x, peak, relief] of peaks) {
+          polygon(faces[layer], [x + stride * .38, peak, x + stride * .55, peak + relief * .04,
+            x + stride * .67, peak + relief * .46, x + stride * .82, peak + relief * .52,
+            x + stride, base, x + stride * .59, base, x + stride * .49, peak + relief * .6,
+            x + stride * .52, peak + relief * .38]);
+        }
       }
       const sand = ctx.createLinearGradient(0, horizon, 0, height);
       sand.addColorStop(0, '#b6705b');
@@ -448,7 +521,7 @@
       const base = state.distance;
       const center = course(base);
       const tangent = (course(base + 1) - course(base - 1)) / 2;
-      const camera = state.lane * laneWidth * .76;
+      const camera = state.lane * laneWidth * .23;
       const { width, horizon, depth, focal } = viewport;
       return (x, z) => {
         const curve = course(base + z) - center - tangent * Math.min(z, 115);
@@ -465,22 +538,34 @@
     }
 
     function drawRoad(project) {
-      const interval = 3.2;
-      const start = Math.floor((state.distance + far) / interval) * interval - state.distance;
-      let distant = project(0, start);
-      for (let z = start - interval; z >= 3; z -= interval) {
-        const near = project(0, z);
-        const segment = Math.floor((z + state.distance + .1) / interval);
-        strip(segment % 12 < 6 ? '#b76550' : '#aa5c50', distant, near, -roadHalf - .6, roadHalf + .6);
-        strip(segment % 6 < 3 ? '#304345' : '#334647', distant, near, -roadHalf, roadHalf);
-        strip('#e49569', distant, near, -roadHalf, -roadHalf + .065);
-        strip('#e49569', distant, near, roadHalf - .065, roadHalf);
-        if (segment % 6 < 2) {
-          for (const edge of [-roadHalf / 3, roadHalf / 3]) {
-            strip('#f8dfaf', distant, near, edge - .055, edge + .055);
-          }
+      // Sample more densely near the camera, where curvature is most visible.
+      const nearZ = viewport.depth / (viewport.height - viewport.horizon + 2);
+      const samples = [];
+      for (let z = nearZ; z < far; z += Math.max(.45, z * .024)) samples.push(project(0, z));
+      samples.push(project(0, far));
+      function ribbon(color, left, right) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (const p of samples) ctx.lineTo(p.x + left * p.scale, p.y);
+        for (let i = samples.length - 1; i >= 0; i--) {
+          const p = samples[i];
+          ctx.lineTo(p.x + right * p.scale, p.y);
         }
-        distant = near;
+        ctx.closePath();
+        ctx.fill();
+      }
+      ribbon('#b86e56', -roadHalf - .5, roadHalf + .5);
+      ribbon('#e0a177', -roadHalf - .08, roadHalf + .08);
+      ribbon('#304448', -roadHalf, roadHalf);
+      // Dash endpoints belong to the road, so they scroll continuously.
+      const phase = state.distance % 15;
+      for (let at = -phase; at < far; at += 15) {
+        const front = Math.max(nearZ, at);
+        const back = Math.min(far, at + 5.6);
+        if (front >= back) continue;
+        for (const edge of [-roadHalf / 3, roadHalf / 3]) {
+          strip('#f1d8aa', project(edge, back), project(edge, front), -.065, .065);
+        }
       }
     }
 
@@ -497,10 +582,17 @@
         box('#f1a86e', -.13, -1.7, .23, .11, .04);
       } else {
         const height = 1.15 + noise(index + 12) * 1.7;
-        oval('#522c3966', .18, .05, height * .94, .2);
-        polygon('#6c3e48', [-height, 0, -.62, -height * .71, .18, -height, height * .75, -.32, height, 0]);
-        polygon('#c37a63', [-height, 0, -.62, -height * .71, .18, -height, .13, -height * .42, -.14, -.1]);
-        polygon('#a95e58', [.18, -height, .13, -height * .42, -.14, -.1, height, 0, height * .75, -.32]);
+        const span = height * (.78 + noise(index + 32) * .63);
+        ctx.scale(span, height);
+        oval('#522c3966', .13, .02, 1.05, .13);
+        polygon('#945858', [-1, 0, -.77, -.23, -.65, -.59, -.35, -.67, -.17, -.91,
+          .16, -.96, .37, -.85, .49, -.48, .71, -.38, 1, 0]);
+        polygon('#c17c65', [-1, 0, -.77, -.23, -.65, -.59, -.35, -.67, -.49, -.29, -.62, -.08]);
+        polygon('#d39172', [-.35, -.67, -.17, -.91, .16, -.96, .37, -.85, .09, -.77, -.19, -.74]);
+        polygon('#b56d60', [-.35, -.67, -.19, -.74, .09, -.77, -.01, -.44, -.14, -.34, -.49, -.29]);
+        polygon('#995956', [.09, -.77, .37, -.85, .49, -.48, .37, -.35, -.01, -.44]);
+        polygon('#784952', [.37, -.35, .49, -.48, .71, -.38, 1, 0, .56, -.03]);
+        polygon('#a15f59', [-.62, -.08, -.49, -.29, -.14, -.34, -.01, -.44, .37, -.35, .25, -.26, -.21, -.18]);
       }
       ctx.restore();
     }
@@ -518,31 +610,139 @@
       ctx.restore();
     }
 
-    function drawRival(place, object) {
-      ctx.save();
-      ctx.translate(place.x, place.y);
-      ctx.scale(place.scale, place.scale);
-      const body = object.lane === 1 ? '#f2b36c' : '#7fbfc1';
-      oval('#17262a88', 0, 0, 1.78, .29);
-      box('#1b252a', -1.57, -.94, .51, .97, .13);
-      box('#1b252a', 1.06, -.94, .51, .97, .13);
-      polygon(body, [-1.29, -.25, -1.21, -.85, -.75, -1.11, -.51, -1.63, .51, -1.63, .75, -1.11, 1.21, -.85, 1.29, -.25]);
-      box('#254343', -.58, -1.44, 1.16, .43, .14);
-      box('#192d2e', -1.15, -.63, 2.3, .25, .08);
-      box('#ff845f', -1.03, -.58, .44, .14, .06);
-      box('#ff845f', .59, -.58, .44, .14, .06);
-      box('#304443', -.77, -.33, 1.54, .23, .07);
-      ctx.restore();
-    }
-
     function drawRough(project, object, z) {
       const lane = object.lane * laneWidth;
-      const end = project(lane, z + 7);
-      const front = Math.max(5, z);
-      strip('#64535a', end, project(lane, front), -1.75, 1.68);
-      for (let i = 0; i < 4; i++) {
-        const offset = i * 1.5;
-        strip(i % 2 ? '#a77161' : '#3b363e', project(lane + .1, front + offset + .34), project(lane, front + offset), -1.54, 1.48, 1.27);
+      const nearZ = viewport.depth / (viewport.height - viewport.horizon + 2);
+      // Paint each transverse crack at a fixed position within the patch.
+      for (let offset = object.length; offset > 0; offset -= 2.4) {
+        const edge = Math.max(0, offset - 2.4);
+        const near = Math.max(nearZ, z + edge);
+        const farEdge = z + offset;
+        if (near >= farEdge) break;
+        const seed = object.at + Math.round(offset * 10);
+        const left = -1.96 + noise(seed) * .14;
+        const right = 1.92 - noise(seed + 11) * .15;
+        const a = project(lane, near);
+        const b = project(lane, farEdge);
+        strip('#63565a', b, a, left, right);
+        const crackZ = z + edge + .48;
+        if (crackZ <= near || crackZ >= farEdge) continue;
+        const crack = project(lane, crackZ);
+        const mid = project(lane - .35, crackZ + .42);
+        const tip = project(lane + 1.46, crackZ + .16);
+        polygon('#343a40', [crack.x + left * crack.scale, crack.y, mid.x, mid.y,
+          tip.x, tip.y, mid.x + .21 * mid.scale, mid.y + .09 * mid.scale]);
+      }
+    }
+
+    // Each transverse section defines the width, belt line, roof width and roof height.
+    // The projected mesh is shared by the player's coupe and the traffic.
+    function buildCar(paint, stripe) {
+      const vertices = [];
+      const faces = [];
+      function vertex(x, y, z) {
+        vertices.push([x, y, z]);
+        return vertices.length - 1;
+      }
+      function face(color, indices) {
+        const depth = indices.reduce((sum, i) => sum + vertices[i][2] - vertices[i][1] * .7, 0) / indices.length;
+        faces.push({ color, indices, depth });
+      }
+      const sections = [
+        [-1.94, .74, .53, .53, .57], [-1.8, .91, .64, .62, .7],
+        [-1.49, .99, .71, .72, .77], [-1.14, 1, .77, .70, .83],
+        [-.86, .98, .78, .65, .96], [-.42, .94, .79, .58, 1.27],
+        [-.18, .92, .8, .54, 1.32], [.42, .91, .8, .53, 1.31],
+        [.76, .93, .75, .59, 1.07], [1.05, .96, .7, .66, .8],
+        [1.47, .92, .59, .66, .66], [1.79, .83, .51, .58, .54],
+        [1.93, .71, .45, .54, .48]
+      ];
+      let previous;
+      for (let row = 0; row < sections.length; row++) {
+        const [z, w, belt, roof, top] = sections[row];
+        const outline = [
+          [-w * .79, .19], [-w, .35], [-w, belt - .1], [-w * .88, belt],
+          [-roof, top - .045], [-roof * .78, top], [-.12, top + .014],
+          [.12, top + .014], [roof * .78, top], [roof, top - .045],
+          [w * .88, belt], [w, belt - .1], [w, .35], [w * .79, .19]
+        ];
+        const ring = outline.map(([x, y]) => vertex(x, y, z));
+        if (previous) {
+          const glass = row === 5 || row === 6 || row === 8 || row === 9;
+          for (let side = 0; side < ring.length - 1; side++) {
+            let color = paint[Math.min(3, side, 12 - side)];
+            if (row >= 5 && row <= 9 && (side === 3 || side === 9)) color = '#365257';
+            if (glass && side >= 4 && side <= 8) color = side === 4 ? '#92ada5' : '#446568';
+            else if (side === 6) color = stripe;
+            face(color, [previous[side], previous[side + 1], ring[side + 1], ring[side]]);
+          }
+        } else face(paint[1], ring);
+        previous = ring;
+      }
+      face(paint[2], previous);
+      for (const axle of [-1.18, 1.19]) {
+        for (const side of [-1, 1]) {
+          const rings = [.78, 1.01, 1.055].map((x, ring) =>
+            Array.from({ length: 16 }, (_, i) => {
+              const angle = i * Math.PI / 8;
+              const radius = ring === 2 ? .29 : .34;
+              return vertex(side * x, .34 + radius * Math.cos(angle), axle + radius * Math.sin(angle));
+            }));
+          for (let i = 0; i < 16; i++) {
+            const j = (i + 1) % 16;
+            face(i % 3 === 0 ? '#343a3b' : '#252c2e', [rings[0][i], rings[0][j], rings[1][j], rings[1][i]]);
+            face('#212a2d', [rings[1][i], rings[1][j], rings[2][j], rings[2][i]]);
+          }
+          face('#525e5c', rings[2]);
+        }
+      }
+      function rearPanel(color, left, bottom, right, top) {
+        const z = -1.96;
+        face(color, [vertex(left, bottom, z), vertex(right, bottom, z), vertex(right, top, z), vertex(left, top, z)]);
+      }
+      rearPanel('#243435', -.71, .22, .71, .36);
+      rearPanel('#e4cd9d', -.18, .26, .18, .34);
+      for (const x of [-.54, .54]) {
+        rearPanel('#722f37', x - .19, .40, x + .19, .52);
+        rearPanel('#ff8766', x - .14, .44, x + .14, .50);
+      }
+      faces.sort((a, b) => b.depth - a.depth);
+      return { vertices, faces };
+    }
+
+    const cars = {
+      player: buildCar(['#164b49', '#217d73', '#39a18a', '#77cbb0'], '#e7eea5'),
+      amber: buildCar(['#794a45', '#b56249', '#d48557', '#e9a874'], '#ffe1a4'),
+      blue: buildCar(['#314b60', '#426b83', '#5b8da4', '#91b5bc'], '#dddbc2')
+    };
+
+    function drawCar(project, z, lane, model, lean, bounce) {
+      const x = lane * laneWidth;
+      const base = project(x, z);
+      const shadowNear = project(x, z - 1.7);
+      const shadowFar = project(x, z + 1.7);
+      oval('#182a2c88', base.x, (shadowNear.y + shadowFar.y) / 2,
+        base.scale * 1.12, (shadowNear.y - shadowFar.y) / 2 + base.scale * .08);
+      const levels = new Map();
+      const points = model.vertices.map(([vx, vy, vz]) => {
+        let p = levels.get(vz);
+        if (!p) {
+          p = project(x + lean * vz * .12, z + vz);
+          levels.set(vz, p);
+        }
+        return [p.x + vx * p.scale, p.y - (vy + bounce + vx * lean * .045) * p.scale];
+      });
+      for (const face of model.faces) {
+        ctx.fillStyle = face.color;
+        ctx.beginPath();
+        for (const i of face.indices) ctx.lineTo(points[i][0], points[i][1]);
+        ctx.closePath();
+        ctx.fill();
+        if (base.scale > 8) {
+          ctx.strokeStyle = face.color;
+          ctx.lineWidth = .55;
+          ctx.stroke();
+        }
       }
     }
 
@@ -556,8 +756,15 @@
       }
       for (const object of state.objects) {
         const z = objectDistance(object);
-        if (z <= far && z >= 5) props.push({ object, z });
+        if (object.type === 'rough') {
+          if (z < far && z + object.length > 4) drawRough(project, object, z);
+        } else if (z <= far && z >= 5) props.push({ object, z });
       }
+      for (const car of state.rivals) {
+        const z = objectDistance(car);
+        if (z >= 5 && z <= far) props.push({ object: car, z });
+      }
+      props.push({ object: state, z: contact });
       props.sort((left, right) => right.z - left.z);
       for (const { index, object, z } of props) {
         if (!object) {
@@ -567,44 +774,28 @@
           }
           continue;
         }
-        const place = project(object.lane * laneWidth, z);
-        if (object.type === 'rough') drawRough(project, object, z);
-        if (object.type === 'rock') drawRock(place, object);
-        if (object.type === 'car') drawRival(place, object);
+        if (object.type === 'rock') {
+          drawRock(project(object.lane * laneWidth, z), object);
+        } else {
+          const player = object === state;
+          const shake = player ? state.shake * .12 + (state.onRough ? .04 : 0) : .014;
+          drawCar(project, z, object.lane, cars[player ? 'player' : object.color],
+            object.targetLane - object.lane, shake * Math.sin(state.elapsed * 49));
+        }
       }
-    }
-
-    function drawCockpit() {
-      const { width, height, cockpitScale } = viewport;
-      const shift = (state.targetLane - state.lane) * 9;
-      const vibration = state.shake * Math.sin(state.elapsed * 62) * 4;
-      ctx.save();
-      ctx.translate(width * .5 + shift + vibration, height + state.shake * 3);
-      ctx.scale(cockpitScale, cockpitScale);
-      polygon('#137d74', [-116, 0, -94, -25, -63, -32, -40, -59, -25, -67, 25, -67, 40, -59, 63, -32, 94, -25, 116, 0]);
-      polygon('#53bda1', [-116, 0, -94, -25, -63, -32, -40, -59, -25, -67, 25, -67, 40, -59, 63, -32, 94, -25, 116, 0, 83, -8, 41, -21, 28, -49, -28, -49, -41, -21, -83, -8]);
-      polygon('#213936', [-73, 0, -55, -22, -31, -40, 31, -40, 55, -22, 73, 0]);
-      polygon('#dff18c', [-13, -66, 13, -66, 17, -48, -17, -48]);
-      box('#192b2d', -43, -30, 86, 45, 13);
-      box('#405954', -30, -22, 60, 16, 5);
-      for (let i = 0; i < 9; i++) {
-        box(i / 9 < state.speed / 218 ? '#bcdf72' : '#607665', -24 + i * 5.7, -18, 3.6, 8, 1);
-      }
-      ctx.restore();
     }
 
     function render() {
-      drawScenery();
+      ctx.drawImage(viewport.backdrop, 0, 0, viewport.width, viewport.height);
       const project = projection();
       drawRoad(project);
       drawAlongRoad(project);
-      drawCockpit();
     }
 
     let previousFrame = performance.now();
     let redraw = true;
     function frame(now) {
-      const dt = Math.max(0, Math.min(.05, (now - previousFrame) / 1000));
+      const dt = Math.max(0, Math.min(.25, (now - previousFrame) / 1000));
       previousFrame = now;
       if (state.mode === 'playing') {
         update(dt);
@@ -649,6 +840,10 @@
       const dy = event.clientY - gesture.y;
       gesture = null;
       if (Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy)) steer(Math.sign(dx));
+      else if (Math.hypot(dx, dy) < 12) {
+        const bounds = canvas.getBoundingClientRect();
+        steer(event.clientX < bounds.left + bounds.width / 2 ? -1 : 1);
+      }
     });
     canvas.addEventListener('lostpointercapture', event => {
       if (event.pointerId === gesture?.id) gesture = null;
