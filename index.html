@@ -237,7 +237,7 @@
     const settingsFields = [
       ['max','Максимальная скорость','км/ч',60,280,1,195,245,275],
       ['accel','Разгон до 95% прироста','с',10,180,1,110,85,60],
-      ['loss','Потеря скорости на разбитой дороге','%',0,95,1,55,75,85],
+      ['loss','Потеря скорости на разбитой дороге','%',70,95,1,80,90,95],
       ['recovery','Разгон после удара','км/ч за с',5,60,1,55,45,35],
       ['grace','Защита после удара','с',0.5,4,0.1,2,1.2,.7],
       ['gap','Интервал между препятствиями','с',.5,3,.1,2.4,1.8,1.3],
@@ -258,6 +258,8 @@
         for (let i=0;i<3;i++) {
           const old = {...preset(i), start:[88,108,130][i], loss:[20,32,45][i]};
           const previous = {...preset(i), loss:[30,50,65][i]};
+          const last = {...preset(i), loss:[55,75,85][i]};
+          if (saved.version === 3 && settingsFields.every(([key]) => saved[key] === last[key])) Object.assign(result,preset(i));
           if (saved.version === 2 && settingsFields.every(([key]) => saved[key] === previous[key])) Object.assign(result,preset(i));
           if (!saved.version && settingsFields.every(([key]) => saved[key] === old[key])) Object.assign(result,preset(i));
         }
@@ -505,7 +507,7 @@
       const movingTime = Math.max(0, tick - state.stopFor);
       state.stopFor = Math.max(0, state.stopFor - tick);
       const motion = advanceSpeed(state.speed, movingTime, state.onRough ? state.roughLimit : race.max,
-        state.onRough ? 0 : state.recoverTo);
+        state.onRough ? state.roughLimit : state.recoverTo);
       state.speed = motion.speed;
       const travel = motion.metres * paceScale((previousSpeed + state.speed) / 2);
       state.distance += travel;
@@ -523,8 +525,12 @@
           if (state.roughObject !== object) {
             state.roughObject = object;
             state.recoverTo = Math.max(state.recoverTo,state.speed);
+            const entry = state.speed;
             state.speed *= 1 - race.loss/100;
-            state.roughLimit = race.loss === 0 ? race.max : Math.min(race.max, Math.max(12,state.speed + (state.recoverTo-state.speed)*.18));
+            ui.impact.textContent = 'Разбитая дорога · ' + Math.round(entry) + ' → ' + Math.round(state.speed) + ' км/ч';
+            state.feedbackUntil = state.elapsed + 1.8;
+            state.shake = .65;
+            state.roughLimit = Math.min(race.max, Math.max(18, state.speed + (entry-state.speed)*.12));
           }
           state.onRough = true;
           state.speed = Math.min(state.speed,state.roughLimit);
@@ -708,16 +714,24 @@
       return (course(base + 1) - course(base - 1)) / 2;
     }
 
+    function hillHeight(at) {
+      return Math.sin(at/175) + .32*Math.sin(at/81);
+    }
+    function hillPitch(at) {
+      return .032*Math.cos(at/175) + .017*Math.cos(at/81);
+    }
+
     function projection() {
       const base = state.distance;
       const center = course(base);
+      const elevation = hillHeight(base);
       const tangent = heading(base);
       const camera = state.lane * laneWidth;
       const { width, horizon, depth, focal } = viewport;
       return (x, z) => {
         const curve = course(base + z) - center - tangent * z;
         const scale = focal / z;
-        return { x: width / 2 + (x + curve - camera) * scale, y: horizon + depth / z, scale };
+        return { x: width / 2 + (x + curve - camera) * scale, y: horizon + depth / z * (1 - .09*(hillHeight(base+z)-elevation)), scale };
       };
     }
 
@@ -730,7 +744,7 @@
 
     function drawRoad(project) {
       // Sample more densely near the camera, where curvature is most visible.
-      const nearZ = viewport.depth / (viewport.height - viewport.horizon + 2);
+      const nearZ = viewport.depth / (viewport.height*1.07 - viewport.horizon + 2);
       const samples = [];
       for (let z = nearZ; z < far; z += Math.max(.45, z * .024)) samples.push(project(0, z));
       samples.push(project(0, far));
@@ -761,15 +775,17 @@
     }
 
     function roadsideKind(index, side) {
-      // Neighbouring groups gradually drift from open scrub to denser groves.
-      const grove = .5 + .5 * Math.sin(index / 18 + side * .7);
-      const n = noise(index * 17 + side * 71);
+      const grove = .5 + .5*Math.sin(index/18);
+      const n = noise(index*17 + side*71);
       if (index % 17 === 0 && side === 1) return 'sign';
-      if (n < .055) return 'hare';
-      if (n < .11) return 'tyre';
-      if (n < .25 + .22 * grove) return 'tree';
-      if (n < .53 + .15 * grove) return 'cactus';
-      return index % 4 === 0 ? 'post' : 'rock';
+      if (n < .035) return 'hare';
+      if (n < .065) return 'tyre';
+      if (grove < .25) return n < .47 ? 'empty' : n < .84 ? 'cactus' : 'rock';
+      if (n < .12 + grove*.72) {
+        const variety = noise(index*3+side);
+        return variety < .38 ? 'pine' : variety < .67 ? 'poplar' : 'tree';
+      }
+      return grove < .55 && n < .73 ? 'cactus' : index % 4 === 0 ? 'post' : 'rock';
     }
 
     function drawMarker(place, side, index) {
@@ -781,7 +797,21 @@
       const kind = roadsideKind(index, side);
       const size = .82 + noise(index * 7 + side) * .35;
       ctx.scale(size, size);
-      if (kind === 'tree') {
+      if (kind === 'empty') { ctx.restore(); return; }
+      if (kind === 'pine') {
+        oval('#5f504654', .32,0,1.8,.22);
+        box('#685545',-.14,-3,.28,3,.04);
+        for (let tier=0;tier<3;tier++) {
+          const y=-.65-tier*1.05, r=1.6-tier*.32;
+          polygon('#365c52',[-r,y,0,y-2.6,r,y]);
+          polygon('#63846a',[-r,y,0,y-2.6,-.18,y-.22]);
+        }
+      } else if (kind === 'poplar') {
+        oval('#5f504654',.22,0,1.05,.14);
+        box('#72614e',-.12,-3.3,.24,3.3,.05);
+        oval('#536c4d',0,-3.45,.84,2.52);
+        oval('#8d9f63',-.22,-3.7,.54,1.98);
+      } else if (kind === 'tree') {
         oval('#5f504654', .45, .05, 2.45, .27);
         polygon('#685545', [-.25,0,-.17,-2.14,-1.34,-3.04,-1.17,-3.15,.03,-2.6,.72,-3.48,.88,-3.33,.16,-2.03,.22,0]);
         for (const [x,y,r] of [[-1.42,-3.23,1.08],[-.44,-3.66,1.42],[.83,-3.52,1.32],[1.6,-3.15,.81]]) {
@@ -849,7 +879,7 @@
 
     function drawRough(project, object, z) {
       const lane = object.lane * laneWidth;
-      const nearZ = viewport.depth / (viewport.height - viewport.horizon + 2);
+      const nearZ = viewport.depth / (viewport.height*1.07 - viewport.horizon + 2);
       // Paint each transverse crack at a fixed position within the patch.
       for (let offset = object.length; offset > 0; offset -= 2.4) {
         const edge = Math.max(0, offset - 2.4);
@@ -958,7 +988,7 @@
       const shadowNear = project(x, z - 1.7);
       const shadowFar = project(x, z + 1.7);
       oval('#182a2c88', base.x, (shadowNear.y + shadowFar.y) / 2,
-        base.scale * 1.12, (shadowNear.y - shadowFar.y) / 2 + base.scale * .08);
+        base.scale * 1.12, Math.max(.01, (shadowNear.y - shadowFar.y) / 2 + base.scale * .08));
       const levels = new Map();
       const points = model.vertices.map(([vx, vy, vz]) => {
         let p = levels.get(vz);
@@ -1146,10 +1176,14 @@
     function render() {
       const { width, height, focal } = viewport;
       const margin = width * .28;
-      ctx.drawImage(viewport.backdrop, -margin - focal * heading(state.distance), 0, width + 2 * margin, height);
+      ctx.save();
+      const pitch = hillPitch(state.distance) * height;
+      ctx.translate(0,pitch);
+      ctx.drawImage(viewport.backdrop, -margin - focal * heading(state.distance), -height*.06, width + 2 * margin, height*1.12);
       const project = projection();
       drawRoad(project);
       drawAlongRoad(project);
+      ctx.restore();
       drawCockpit();
     }
 
@@ -1184,7 +1218,7 @@
     }
     function saveSettings() {
       race.loss = settings.loss;
-      try { localStorage.setItem(settingsKey,JSON.stringify({...settings,version:3})); } catch {}
+      try { localStorage.setItem(settingsKey,JSON.stringify({...settings,version:4})); } catch {}
       refreshSettings();
     }
     for (const [key,label,unit,min,max,step] of settingsFields) {
