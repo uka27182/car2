@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172725">
+  <title>Медный перевал</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px/1.45 system-ui, sans-serif;
+      --ink: #fff3da;
+      --muted: #d3ddce;
+      --dark: #172725;
+      --lime: #def484;
+      --edge: #fff3da40;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--dark); color: var(--ink); }
+    [hidden] { display: none !important; }
+    button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+    button:focus-visible { outline: 3px solid white; outline-offset: 4px; }
+    #game { position: relative; height: 100vh; height: 100dvh; overflow: hidden; isolation: isolate; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    .hud { position: absolute; inset: 0; pointer-events: none; }
+    .top {
+      position: absolute;
+      inset: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) auto max(16px, env(safe-area-inset-left));
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+    }
+    .clock, #pause, .warning, .steer button {
+      border: 1px solid var(--edge);
+      background: #172725eb;
+      box-shadow: 0 4px 16px #13232129;
+    }
+    .clock { min-width: 100px; padding: 8px 14px; border-radius: 12px; }
+    .caption { display: block; font-size: .75rem; font-weight: 750; letter-spacing: .085em; text-transform: uppercase; }
+    .clock .caption, .panel p { color: var(--muted); }
+    #time, #speed, .value { font-variant-numeric: tabular-nums; }
+    #time { display: block; font-size: 1.5rem; line-height: 1.15; font-weight: 750; }
+    #pause { pointer-events: auto; width: 48px; height: 48px; border-radius: 12px; font-size: 1.1rem; }
+    .warning {
+      position: absolute;
+      top: max(88px, calc(env(safe-area-inset-top) + 72px));
+      left: 50%;
+      transform: translateX(-50%);
+      border-radius: 14px;
+      padding: 8px 10px 9px;
+      min-width: 132px;
+      text-align: center;
+      color: #ffe28e;
+    }
+    .lanes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 4px; }
+    .lanes span {
+      display: grid;
+      place-items: center;
+      height: 26px;
+      width: 34px;
+      background: #ffffff10;
+      border-radius: 5px;
+      font-weight: 900;
+    }
+    .lanes .blocked { background: #ffe28e; color: #25241c; }
+    .speed {
+      position: absolute;
+      bottom: max(15px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      background: #172725f5;
+      border: 1px solid var(--edge);
+      border-radius: 50px;
+      padding: 6px 16px;
+      white-space: nowrap;
+    }
+    #speed { font-size: 1.4rem; font-weight: 800; color: var(--lime); }
+    .speed small { color: var(--muted); }
+    #impact {
+      position: absolute;
+      left: 50%;
+      bottom: max(72px, calc(env(safe-area-inset-bottom) + 60px));
+      transform: translateX(-50%);
+      white-space: nowrap;
+      background: #472824;
+      border-radius: 30px;
+      padding: 7px 14px;
+      font-size: .9rem;
+    }
+    .steer {
+      display: flex;
+      justify-content: space-between;
+      position: absolute;
+      inset: auto max(16px, env(safe-area-inset-right)) max(15px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+    .steer button {
+      display: grid;
+      place-items: center;
+      pointer-events: auto;
+      width: clamp(54px, 13vw, 78px);
+      height: clamp(54px, 13vw, 70px);
+      border-radius: 17px;
+      font-size: 2rem;
+      line-height: 1;
+    }
+    .steer button:active, #pause:active { background: #3c5446; }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      align-items: center;
+      justify-items: start;
+      background: linear-gradient(90deg, #10252277, #10252200 83%);
+      padding: max(12px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(26px, env(safe-area-inset-left));
+      overflow: auto;
+    }
+    .panel {
+      width: min(100%, 400px);
+      margin-left: clamp(0px, 3vw, 60px);
+      padding: clamp(18px, 3vw, 30px);
+      border: 1px solid var(--edge);
+      border-radius: 22px;
+      background: #142826f7;
+      box-shadow: 0 18px 75px #101e1c66;
+    }
+    h1 { margin: 0; max-width: 10ch; font-size: clamp(2.3rem, 5.2vw, 4.35rem); line-height: .96; letter-spacing: -.06em; }
+    .panel p { margin: 14px 0; }
+    .primary, .secondary {
+      display: block;
+      width: 100%;
+      min-height: 46px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-weight: 800;
+    }
+    .primary { color: #203022; background: var(--lime); border: 1px solid var(--lime); }
+    .secondary { margin-top: 8px; background: transparent; border: 1px solid var(--edge); }
+    .panel .help { margin-bottom: 0; font-size: .9rem; }
+    .results { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0; }
+    .results div { padding: 8px 10px; background: #ffffff0b; border-radius: 9px; }
+    .value { display: block; font-size: 1.25rem; font-weight: 800; color: var(--lime); }
+    @media (max-aspect-ratio: 1/1) {
+      .overlay { justify-items: center; padding-left: max(18px, env(safe-area-inset-left)); }
+      .panel { margin: 0; }
+    }
+    @media (max-height: 480px) {
+      .panel { padding: 14px 18px; }
+      h1 { font-size: 2.45rem; }
+      .panel p { margin: 8px 0; }
+      .results { margin: 8px 0; }
+    }
+  </style>
+</head>
+<body>
+  <main id="game">
+    <canvas id="road" aria-label="Трасса с тремя полосами"></canvas>
+    <div id="hud" class="hud" hidden>
+      <div class="top">
+        <div class="clock"><span class="caption">Время</span><span id="time">1:00</span></div>
+        <button id="pause" type="button" aria-label="Пауза">Ⅱ</button>
+      </div>
+      <div id="warning" class="warning" role="status" hidden>
+        <div class="lanes" aria-hidden="true"><span></span><span></span><span></span></div>
+        <span id="warning-label" class="caption"></span>
+      </div>
+      <div id="impact" role="status" hidden></div>
+      <div class="speed"><span id="speed">88</span> <small>км/ч</small></div>
+      <div class="steer">
+        <button type="button" id="left" aria-label="Перестроиться влево">‹</button>
+        <button type="button" id="right" aria-label="Перестроиться вправо">›</button>
+      </div>
+    </div>
+    <div id="overlay" class="overlay">
+      <section class="panel" aria-labelledby="title">
+        <h1 id="title">Медный перевал</h1>
+        <p id="description">Удерживайте скорость 60 секунд. Следите за знаками, объезжайте препятствия и обгоняйте машины.</p>
+        <div id="results" class="results" hidden>
+          <div><span class="caption">Очки</span><span class="value" id="score"></span></div>
+          <div><span class="caption">Рекорд</span><span class="value" id="best"></span></div>
+          <div><span class="caption">Средняя</span><span class="value" id="average"></span></div>
+          <div><span class="caption">Столкновения</span><span class="value" id="crashes"></span></div>
+        </div>
+        <button id="primary" class="primary" type="button">Начать заезд</button>
+        <button id="retry" class="secondary" type="button" hidden>Начать заново</button>
+        <p id="controls" class="help">Свайп или экранные кнопки. На клавиатуре — стрелки или A / D.</p>
+      </section>
+    </div>
+  </main>
+  <script>
+    'use strict';
+
+    const canvas = document.querySelector('#road');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
+    const signLanes = [...document.querySelectorAll('.lanes span')];
+    const duration = 60;
+    const contact = 12;
+    const far = 410;
+    const roadHalf = 6.9;
+    const laneWidth = roadHalf * 2 / 3;
+    const storageKey = 'copper-pass-record-v1';
+    const averageKey = 'copper-pass-average-v1';
+    const hazards = {
+      rock: { label: 'Камни', hit: 'Удар о камни', symbol: '◆' },
+      rough: { label: 'Разбитая полоса', hit: 'Скорость упала', symbol: '≋' },
+      car: { hit: 'Столкновение' }
+    };
+    const opening = [
+      { type: 'rock', lane: 0, at: 100 },
+      { type: 'rough', lane: 1, at: 214 },
+      { type: 'car', lane: -1, at: 333 },
+      { type: 'rock', lane: 1, at: 450 },
+      { type: 'rough', lane: -1, at: 576 }
+    ];
+    const types = Object.keys(hazards);
+    const number = new Intl.NumberFormat('ru-RU');
+    const viewport = { width: 0, height: 0, horizon: 0, depth: 0, focal: 0, cockpitScale: 1, background: null };
+    const state = {
+      mode: 'ready', speed: 0, lane: 0, targetLane: 0, distance: 0, elapsed: 0,
+      speedSum: 0, hits: 0, cleanTime: 0, shake: 0, feedbackUntil: 0,
+      objects: [], nextAt: 0, warning: null
+    };
+
+    function readNumber(key) {
+      try { return Math.max(0, Number(localStorage.getItem(key)) || 0); }
+      catch { return 0; }
+    }
+
+    function generateTraffic() {
+      while (state.nextAt < state.distance + far + 80) {
+        const lane = Math.floor(Math.random() * 3) - 1;
+        const type = types[Math.floor(Math.random() * types.length)];
+        state.objects.push({ type, lane, at: state.nextAt });
+        state.nextAt += 104 + Math.random() * 36;
+      }
+    }
+
+    function resetRace() {
+      const lastAverage = readNumber(averageKey);
+      const startingSpeed = lastAverage ? Math.round(Math.max(70, Math.min(140, lastAverage * .62))) : 88;
+      Object.assign(state, {
+        speed: startingSpeed, lane: 0, targetLane: 0, distance: 0, elapsed: 0, speedSum: 0,
+        hits: 0, cleanTime: 0, shake: 0, feedbackUntil: 0, warning: null,
+        objects: opening.map(object => ({ ...object })), nextAt: 692
+      });
+      ui.warning.hidden = true;
+      ui.impact.hidden = true;
+      ui.time.textContent = '1:00';
+      ui.speed.textContent = startingSpeed;
+      generateTraffic();
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      const playing = mode === 'playing';
+      ui.overlay.hidden = playing;
+      ui.hud.hidden = !playing;
+      ui.retry.hidden = mode !== 'paused';
+      ui.results.hidden = mode !== 'finished';
+      ui.controls.hidden = mode === 'finished';
+      if (mode === 'paused') {
+        ui.title.textContent = 'Пауза';
+        ui.description.textContent = 'Заезд продолжится с этого места.';
+        ui.primary.textContent = 'Продолжить';
+      }
+      if (mode === 'finished') {
+        ui.title.textContent = 'Финиш';
+        ui.description.textContent = 'Заезд завершён.';
+        ui.primary.textContent = 'Ещё заезд';
+      }
+    }
+
+    function startRace() {
+      resetRace();
+      setMode('playing');
+    }
+
+    function finishRace() {
+      const average = state.speedSum / duration;
+      const score = Math.round(average * 100) * 10;
+      const record = Math.max(score, readNumber(storageKey));
+      try {
+        localStorage.setItem(storageKey, String(record));
+        localStorage.setItem(averageKey, String(average));
+      }
+      catch { /* The race is still playable if storage is unavailable. */ }
+      ui.average.textContent = `${number.format(Math.round(average))} км/ч`;
+      ui.score.textContent = number.format(score);
+      ui.best.textContent = number.format(record);
+      ui.crashes.textContent = number.format(state.hits);
+      setMode('finished');
+      ui.primary.focus({ preventScroll: true });
+    }
+
+    function pauseRace() {
+      setMode('paused');
+      ui.primary.focus({ preventScroll: true });
+    }
+
+    function steer(direction) {
+      if (state.mode !== 'playing') return;
+      state.targetLane = Math.max(-1, Math.min(1, state.targetLane + direction));
+    }
+
+    function objectDistance(object) {
+      return object.at + (object.travelled || 0) - state.distance;
+    }
+
+    function collide(object) {
+      state.hits++;
+      state.cleanTime = 0;
+      state.shake = 1;
+      state.speed *= object.type === 'rough' ? .48 : 0;
+      state.feedbackUntil = state.elapsed + 1.25;
+      ui.impact.textContent = hazards[object.type].hit;
+    }
+
+    function updateWarning() {
+      const obstacle = state.objects.find(object =>
+        !object.passed && object.type !== 'car' && objectDistance(object) <= 94);
+      if (state.warning === obstacle) return;
+      state.warning = obstacle;
+      ui.warning.hidden = !obstacle;
+      if (!obstacle) return;
+      const hazard = hazards[obstacle.type];
+      const laneName = ['слева', 'по центру', 'справа'][obstacle.lane + 1];
+      signLanes.forEach((lane, index) => {
+        const blocked = index === obstacle.lane + 1;
+        lane.classList.toggle('blocked', blocked);
+        lane.textContent = blocked ? hazard.symbol : '';
+      });
+      ui['warning-label'].textContent = `${hazard.label} ${laneName}`;
+    }
+
+    function update(dt) {
+      const tick = Math.min(dt, duration - state.elapsed);
+      state.elapsed += tick;
+      state.shake = Math.max(0, state.shake - tick * 2.8);
+      state.lane += (state.targetLane - state.lane) * (1 - Math.exp(-tick * 13));
+      state.cleanTime += tick;
+      const acceleration = 20 + Math.min(state.cleanTime, 10) * 1.5;
+      state.speed = Math.min(218, state.speed + acceleration * tick);
+      state.distance += state.speed * tick / 3.6;
+      for (const object of state.objects) {
+        const z = objectDistance(object);
+        if (object.type === 'car' && !object.passed && z > contact && z < 150) {
+          object.travelled = Math.min(31, (object.travelled || 0) + tick * 8);
+        }
+        if (object.passed || objectDistance(object) > contact) continue;
+        object.passed = true;
+        if (Math.abs(state.lane - object.lane) < .43) collide(object);
+      }
+      state.objects = state.objects.filter(object => objectDistance(object) > 5);
+      generateTraffic();
+      state.speedSum += state.speed * tick;
+      updateWarning();
+      const remaining = Math.ceil(duration - state.elapsed);
+      ui.time.textContent = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
+      ui.speed.textContent = Math.round(state.speed);
+      ui.impact.hidden = state.elapsed >= state.feedbackUntil;
+      if (state.elapsed >= duration) finishRace();
+    }
+
+    function noise(index) {
+      const value = Math.sin(index * 127.1 + 41.7) * 43758.5453;
+      return value - Math.floor(value);
+    }
+
+    function polygon(color, points) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(points[0], points[1]);
+      for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function box(color, x, y, width, height, radius) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(x, y, width, height, radius);
+      ctx.fill();
+    }
+
+    function oval(color, x, y, rx, ry) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function resize() {
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2300000 / Math.max(1, width * height)));
+      canvas.width = Math.max(1, Math.round(width * ratio));
+      canvas.height = Math.max(1, Math.round(height * ratio));
+      ctx.setTransform(canvas.width / Math.max(1, width), 0, 0, canvas.height / Math.max(1, height), 0, 0);
+      const cockpitScale = Math.min(width * .0049, height * .0048, 3.5);
+      Object.assign(viewport, {
+        width, height, cockpitScale, horizon: height * .42,
+        depth: (height * .58 - 52 * cockpitScale) * contact, focal: width * .83 + height * .16
+      });
+      const sky = ctx.createLinearGradient(0, 0, 0, height * .5);
+      sky.addColorStop(0, '#54536e');
+      sky.addColorStop(.52, '#a47982');
+      sky.addColorStop(1, '#ffc58f');
+      viewport.background = sky;
+    }
+
+    function course(world) {
+      return 25 * Math.sin(world / 135) + 6 * Math.sin(world / 49);
+    }
+
+    function drawScenery() {
+      const { width, height, horizon, background } = viewport;
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, width, height);
+      const sunX = width * .74;
+      const sunY = height * .245;
+      const radius = Math.min(width, height) * .071;
+      oval('#ffdcb268', sunX, sunY, radius * 1.13, radius * 1.13);
+      oval('#ffe4ae', sunX, sunY, radius, radius);
+      for (let i = 0; i < 10; i++) {
+        const x = width * (.06 + noise(i + 110) * .87);
+        const y = height * (.08 + noise(i + 20) * .24);
+        oval('#ffdbc73c', x, y, width * (.025 + noise(i) * .062), 1 + height * .002);
+      }
+      for (let layer = 0; layer < 3; layer++) {
+        const base = horizon + height * (.025 * layer);
+        const ridge = [-1, base, -1, base - height * .08];
+        for (let i = -1; i < 19; i++) {
+          const x = width * i / 17;
+          const peak = height * (.012 + noise(i + 30 * layer) * (.145 - layer * .022));
+          ridge.push(x, base - peak, x + width * .025, base - peak * .93, x + width * .045, base - peak * .48);
+        }
+        ridge.push(width + 2, base, width + 2, height + 1, -1, height + 1);
+        polygon(['#916674', '#a16b6c', '#9d5656'][layer], ridge);
+      }
+      const sand = ctx.createLinearGradient(0, horizon, 0, height);
+      sand.addColorStop(0, '#b6705b');
+      sand.addColorStop(1, '#713d44');
+      ctx.fillStyle = sand;
+      ctx.fillRect(0, horizon + height * .052, width, height);
+    }
+
+    function projection() {
+      const base = state.distance;
+      const center = course(base);
+      const tangent = (course(base + 1) - course(base - 1)) / 2;
+      const camera = state.lane * laneWidth * .76;
+      const { width, horizon, depth, focal } = viewport;
+      return (x, z) => {
+        const curve = course(base + z) - center - tangent * Math.min(z, 115);
+        const scale = focal / z;
+        return { x: width / 2 + (x + curve - camera) * scale, y: horizon + depth / z, scale };
+      };
+    }
+
+    function strip(color, first, last, start, end, extra = end) {
+      polygon(color, [
+        first.x + start * first.scale, first.y, first.x + end * first.scale, first.y,
+        last.x + extra * last.scale, last.y + .6, last.x + start * last.scale, last.y + .6
+      ]);
+    }
+
+    function drawRoad(project) {
+      const interval = 3.2;
+      const start = Math.floor((state.distance + far) / interval) * interval - state.distance;
+      let distant = project(0, start);
+      for (let z = start - interval; z >= 3; z -= interval) {
+        const near = project(0, z);
+        const segment = Math.floor((z + state.distance + .1) / interval);
+        strip(segment % 12 < 6 ? '#b76550' : '#aa5c50', distant, near, -roadHalf - .6, roadHalf + .6);
+        strip(segment % 6 < 3 ? '#304345' : '#334647', distant, near, -roadHalf, roadHalf);
+        strip('#e49569', distant, near, -roadHalf, -roadHalf + .065);
+        strip('#e49569', distant, near, roadHalf - .065, roadHalf);
+        if (segment % 6 < 2) {
+          for (const edge of [-roadHalf / 3, roadHalf / 3]) {
+            strip('#f8dfaf', distant, near, edge - .055, edge + .055);
+          }
+        }
+        distant = near;
+      }
+    }
+
+    function drawMarker(place, side, index) {
+      const { x, y, scale } = place;
+      if (x < -scale * 5 || x > viewport.width + scale * 5 || y > viewport.height + scale * 2.5) return;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale * side, scale);
+      if (index % 4 === 0) {
+        oval('#3c263559', .1, 0, 1.9, .18);
+        box('#462e37', -.15, -1.9, .3, 1.9, .07);
+        box('#ffce8b', -.2, -1.93, .4, .58, .08);
+        box('#f1a86e', -.13, -1.7, .23, .11, .04);
+      } else {
+        const height = 1.15 + noise(index + 12) * 1.7;
+        oval('#522c3966', .18, .05, height * .94, .2);
+        polygon('#6c3e48', [-height, 0, -.62, -height * .71, .18, -height, height * .75, -.32, height, 0]);
+        polygon('#c37a63', [-height, 0, -.62, -height * .71, .18, -height, .13, -height * .42, -.14, -.1]);
+        polygon('#a95e58', [.18, -height, .13, -height * .42, -.14, -.1, height, 0, height * .75, -.32]);
+      }
+      ctx.restore();
+    }
+
+    function drawRock(place, object) {
+      ctx.save();
+      ctx.translate(place.x, place.y);
+      ctx.scale(place.scale, place.scale);
+      oval('#15252888', 0, .04, 1.65, .29);
+      polygon('#b56a59', [-1.46, 0, -1.25, -.87, -.5, -1.65, .44, -1.74, 1.16, -1.08, 1.49, -.21, .92, .08]);
+      polygon('#f5a777', [-1.25, -.87, -.5, -1.65, .44, -1.74, .28, -1.03, -.46, -.69]);
+      polygon('#754550', [-.46, -.69, .28, -1.03, .44, -1.74, 1.16, -1.08, 1.49, -.21, .92, .08, .28, -.02]);
+      const pebble = noise(object.at) > .5 ? 1.4 : -1.4;
+      oval('#d18d6a', pebble, 0, .32, .19);
+      ctx.restore();
+    }
+
+    function drawRival(place, object) {
+      ctx.save();
+      ctx.translate(place.x, place.y);
+      ctx.scale(place.scale, place.scale);
+      const body = object.lane === 1 ? '#f2b36c' : '#7fbfc1';
+      oval('#17262a88', 0, 0, 1.78, .29);
+      box('#1b252a', -1.57, -.94, .51, .97, .13);
+      box('#1b252a', 1.06, -.94, .51, .97, .13);
+      polygon(body, [-1.29, -.25, -1.21, -.85, -.75, -1.11, -.51, -1.63, .51, -1.63, .75, -1.11, 1.21, -.85, 1.29, -.25]);
+      box('#254343', -.58, -1.44, 1.16, .43, .14);
+      box('#192d2e', -1.15, -.63, 2.3, .25, .08);
+      box('#ff845f', -1.03, -.58, .44, .14, .06);
+      box('#ff845f', .59, -.58, .44, .14, .06);
+      box('#304443', -.77, -.33, 1.54, .23, .07);
+      ctx.restore();
+    }
+
+    function drawRough(project, object, z) {
+      const lane = object.lane * laneWidth;
+      const end = project(lane, z + 7);
+      const front = Math.max(5, z);
+      strip('#64535a', end, project(lane, front), -1.75, 1.68);
+      for (let i = 0; i < 4; i++) {
+        const offset = i * 1.5;
+        strip(i % 2 ? '#a77161' : '#3b363e', project(lane + .1, front + offset + .34), project(lane, front + offset), -1.54, 1.48, 1.27);
+      }
+    }
+
+    function drawAlongRoad(project) {
+      const props = [];
+      const start = Math.floor(state.distance / 11);
+      const end = Math.floor((state.distance + far) / 11);
+      for (let index = start; index <= end; index++) {
+        const z = index * 11 + noise(index) * 7 - state.distance;
+        if (z > 7 && z < far) props.push({ index, z });
+      }
+      for (const object of state.objects) {
+        const z = objectDistance(object);
+        if (z <= far && z >= 5) props.push({ object, z });
+      }
+      props.sort((left, right) => right.z - left.z);
+      for (const { index, object, z } of props) {
+        if (!object) {
+          for (const side of [-1, 1]) {
+            const x = side * (roadHalf + .9 + noise(index * side) * (index % 4 === 0 ? 1 : 7));
+            drawMarker(project(x, z), side, index);
+          }
+          continue;
+        }
+        const place = project(object.lane * laneWidth, z);
+        if (object.type === 'rough') drawRough(project, object, z);
+        if (object.type === 'rock') drawRock(place, object);
+        if (object.type === 'car') drawRival(place, object);
+      }
+    }
+
+    function drawCockpit() {
+      const { width, height, cockpitScale } = viewport;
+      const shift = (state.targetLane - state.lane) * 9;
+      const vibration = state.shake * Math.sin(state.elapsed * 62) * 4;
+      ctx.save();
+      ctx.translate(width * .5 + shift + vibration, height + state.shake * 3);
+      ctx.scale(cockpitScale, cockpitScale);
+      polygon('#137d74', [-116, 0, -94, -25, -63, -32, -40, -59, -25, -67, 25, -67, 40, -59, 63, -32, 94, -25, 116, 0]);
+      polygon('#53bda1', [-116, 0, -94, -25, -63, -32, -40, -59, -25, -67, 25, -67, 40, -59, 63, -32, 94, -25, 116, 0, 83, -8, 41, -21, 28, -49, -28, -49, -41, -21, -83, -8]);
+      polygon('#213936', [-73, 0, -55, -22, -31, -40, 31, -40, 55, -22, 73, 0]);
+      polygon('#dff18c', [-13, -66, 13, -66, 17, -48, -17, -48]);
+      box('#192b2d', -43, -30, 86, 45, 13);
+      box('#405954', -30, -22, 60, 16, 5);
+      for (let i = 0; i < 9; i++) {
+        box(i / 9 < state.speed / 218 ? '#bcdf72' : '#607665', -24 + i * 5.7, -18, 3.6, 8, 1);
+      }
+      ctx.restore();
+    }
+
+    function render() {
+      drawScenery();
+      const project = projection();
+      drawRoad(project);
+      drawAlongRoad(project);
+      drawCockpit();
+    }
+
+    let previousFrame = performance.now();
+    let redraw = true;
+    function frame(now) {
+      const dt = Math.max(0, Math.min(.05, (now - previousFrame) / 1000));
+      previousFrame = now;
+      if (state.mode === 'playing') {
+        update(dt);
+        redraw = true;
+      }
+      if (redraw) {
+        render();
+        redraw = false;
+      }
+      requestAnimationFrame(frame);
+    }
+
+    ui.primary.addEventListener('click', () => {
+      if (state.mode === 'paused') setMode('playing');
+      else startRace();
+    });
+    ui.retry.addEventListener('click', startRace);
+    ui.pause.addEventListener('click', pauseRace);
+    ui.left.addEventListener('click', () => steer(-1));
+    ui.right.addEventListener('click', () => steer(1));
+    document.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.code === 'Escape' && !event.repeat) {
+        if (state.mode === 'playing') pauseRace();
+        else if (state.mode === 'paused') setMode('playing');
+        return;
+      }
+      if (state.mode !== 'playing' || !['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(event.code)) return;
+      event.preventDefault();
+      if (!event.repeat) steer(['ArrowLeft', 'KeyA'].includes(event.code) ? -1 : 1);
+    });
+
+    let gesture;
+    canvas.addEventListener('pointerdown', event => {
+      if (state.mode !== 'playing' || !event.isPrimary || event.button !== 0) return;
+      gesture = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener('pointerup', event => {
+      if (event.pointerId !== gesture?.id) return;
+      const dx = event.clientX - gesture.x;
+      const dy = event.clientY - gesture.y;
+      gesture = null;
+      if (Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy)) steer(Math.sign(dx));
+    });
+    canvas.addEventListener('lostpointercapture', event => {
+      if (event.pointerId === gesture?.id) gesture = null;
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && state.mode === 'playing') pauseRace();
+    });
+    window.addEventListener('resize', () => {
+      resize();
+      redraw = true;
+    });
+    resetRace();
+    resize();
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
