@@ -180,7 +180,7 @@
     <div id="overlay" class="overlay">
       <section class="panel" aria-labelledby="title">
         <h1 id="title">Медный перевал</h1>
-        <p id="description">Удерживайте скорость 60 секунд. Следите за знаками, объезжайте препятствия и обгоняйте машины.</p>
+        <p id="description">Набирайте скорость и объезжайте препятствия. В зачёт идут первые 60 секунд. Для финиша проедьте под аркой.</p>
         <div id="results" class="results" hidden>
           <div><span class="caption">Очки</span><span class="value" id="score"></span></div>
           <div><span class="caption">Рекорд</span><span class="value" id="best"></span></div>
@@ -201,6 +201,9 @@
     const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
     const signLanes = [...document.querySelectorAll('.lanes span')];
     const duration = 60;
+    const topSpeed = 235;
+    const accelerationTime = 38;
+    const finishLead = 7;
     const contact = 21;
     const far = 410;
     const roadHalf = 6.9;
@@ -222,7 +225,7 @@
     const viewport = {};
     const state = {
       mode: 'ready', speed: 0, lane: 0, targetLane: 0, distance: 0, elapsed: 0,
-      speedSum: 0, hits: 0, cleanTime: 0, shake: 0, feedbackUntil: 0,
+      speedSum: 0, hits: 0, stopFor: 0, finishAt: null, finishFade: 0, shake: 0, feedbackUntil: 0,
       objects: [], nextAt: 0, warning: null
     };
 
@@ -242,7 +245,7 @@
     }
 
     function newRival(at, lane) {
-      return { type: 'car', at, lane, targetLane: lane, speed: 13 + Math.random() * 9, color: Math.random() < .5 ? 'amber' : 'blue' };
+      return { type: 'car', at, lane, speed: 13 + Math.random() * 9, color: Math.random() < .5 ? 'amber' : 'blue' };
     }
 
     function resetRace() {
@@ -250,13 +253,14 @@
       const startingSpeed = lastAverage ? Math.round(Math.max(70, Math.min(140, lastAverage * .62))) : 88;
       Object.assign(state, {
         speed: startingSpeed, lane: 0, targetLane: 0, distance: 0, elapsed: 0, speedSum: 0,
-        hits: 0, cleanTime: 0, shake: 0, feedbackUntil: 0, warning: null,
+        hits: 0, stopFor: 0, finishAt: null, finishFade: 0, shake: 0, feedbackUntil: 0, warning: null,
         objects: opening.map(object => ({ ...object })), nextAt: 630,
-        rivals: [newRival(65, -1), newRival(168, 1)], roadSpeed: startingSpeed, onRough: false
+        rivals: [newRival(65, -1), newRival(168, 1)], onRough: false
       });
       ui.warning.hidden = true;
       ui.impact.hidden = true;
       ui.time.textContent = '1:00';
+      ui.time.parentElement.setAttribute('aria-label', 'Оставшееся время');
       ui.speed.textContent = startingSpeed;
       generateRoad();
     }
@@ -318,10 +322,10 @@
     }
 
     function collide(object) {
-      state.hits++;
-      state.cleanTime = 0;
+      if (state.elapsed < duration) state.hits++;
+      state.stopFor = .42;
       state.shake = 1;
-      state.speed *= object.type === 'rough' ? .48 : 0;
+      state.speed = 0;
       state.feedbackUntil = state.elapsed + 1.25;
       ui.impact.textContent = hazards[object.type].hit;
     }
@@ -347,12 +351,6 @@
       // Keep successive overtakes separated even when the following car cruises faster.
       const speed = leader ? Math.min(car.speed, leader.speed + Math.max(0, leader.at - car.at - 45) * .28) : car.speed;
       car.at += speed * tick;
-      const obstruction = state.objects.find(object => object.lane === car.targetLane &&
-        object.at + object.length >= car.at && object.at < car.at + car.speed * 1.8);
-      if (obstruction) {
-        car.targetLane = car.targetLane === 0 ? (noise(obstruction.at) < .5 ? -1 : 1) : 0;
-      }
-      car.lane += (car.targetLane - car.lane) * (1 - Math.exp(-tick * 2.8));
       const gap = objectDistance(car) - contact;
       if (Math.abs(gap) < 3.2 && Math.abs(state.lane - car.lane) < .46 && !car.touching) {
         collide(car);
@@ -372,13 +370,20 @@
     }
 
     function step(tick) {
+      const scoredTime = Math.min(tick, Math.max(0, duration - state.elapsed));
       state.elapsed += tick;
       state.shake = Math.max(0, state.shake - tick * 2.8);
       state.lane += (state.targetLane - state.lane) * (1 - Math.exp(-tick * 9));
-      state.cleanTime += tick;
-      state.speed = Math.min(218, state.speed + (20 + Math.min(state.cleanTime, 10) * 1.5) * tick);
-      state.roadSpeed += (state.speed - state.roadSpeed) * (1 - Math.exp(-tick * 7));
-      state.distance += state.roadSpeed * tick / 3.6;
+      const previousSpeed = state.speed;
+      const movingTime = Math.max(0, tick - state.stopFor);
+      state.stopFor = Math.max(0, state.stopFor - tick);
+      const limit = state.onRough ? 66 : topSpeed;
+      const tau = accelerationTime * limit / topSpeed;
+      const gain = -Math.expm1(-movingTime / tau);
+      state.speed += (limit - state.speed) * gain;
+      const travel = (limit * movingTime - (limit - previousSpeed) * tau * gain) / 3.6;
+      state.distance += travel;
+      state.speedSum += scoredTime * (previousSpeed + state.speed) / 2;
       state.onRough = false;
       for (const object of state.objects) {
         const progress = contact - objectDistance(object);
@@ -395,21 +400,28 @@
       updateTraffic(tick);
       state.objects = state.objects.filter(object => objectDistance(object) + object.length > 4);
       generateRoad();
-      state.speedSum += state.speed * tick;
+      if (state.finishAt === null && state.elapsed >= duration - finishLead) {
+        const t = Math.max(0, duration - state.elapsed);
+        const metres = (topSpeed * t + (topSpeed - state.speed) * accelerationTime * Math.expm1(-t / accelerationTime)) / 3.6;
+        state.finishAt = state.distance + contact + metres;
+      }
+      if (state.finishAt !== null) state.finishFade = Math.min(1, state.finishFade + tick * 2);
     }
 
     function update(dt) {
-      const elapsed = Math.min(dt, duration - state.elapsed);
-      const steps = Math.max(1, Math.ceil(elapsed * 60));
-      for (let i = 0; i < steps; i++) step(elapsed / steps);
+      const steps = Math.max(1, Math.ceil(dt * 60));
+      for (let i = 0; i < steps; i++) step(dt / steps);
       updateWarning();
       const remaining = Math.ceil(Math.max(0, duration - state.elapsed));
-      const clock = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
-      if (ui.time.textContent !== clock) ui.time.textContent = clock;
+      const clock = remaining === 0 ? `${Math.max(0, Math.ceil(state.finishAt - state.distance - contact))} м` : `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
+      if (ui.time.textContent !== clock) {
+        ui.time.textContent = clock;
+        if (remaining === 0) ui.time.parentElement.setAttribute('aria-label', 'До финиша');
+      }
       const speed = String(Math.round(state.speed));
       if (ui.speed.textContent !== speed) ui.speed.textContent = speed;
       ui.impact.hidden = state.elapsed >= state.feedbackUntil;
-      if (state.elapsed >= duration - 1e-8) finishRace();
+      if (state.elapsed >= duration - 1e-8 && state.distance + contact >= state.finishAt - .01) finishRace();
     }
 
     function noise(index) {
@@ -417,13 +429,13 @@
       return value - Math.floor(value);
     }
 
-    function polygon(color, points) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(points[0], points[1]);
-      for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
-      ctx.closePath();
-      ctx.fill();
+    function polygon(color, points, painter = ctx) {
+      painter.fillStyle = color;
+      painter.beginPath();
+      painter.moveTo(points[0], points[1]);
+      for (let i = 2; i < points.length; i += 2) painter.lineTo(points[i], points[i + 1]);
+      painter.closePath();
+      painter.fill();
     }
 
     function box(color, x, y, width, height, radius) {
@@ -433,11 +445,11 @@
       ctx.fill();
     }
 
-    function oval(color, x, y, rx, ry) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
+    function oval(color, x, y, rx, ry, painter = ctx) {
+      painter.fillStyle = color;
+      painter.beginPath();
+      painter.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+      painter.fill();
     }
 
     function resize() {
@@ -448,47 +460,71 @@
       canvas.height = Math.max(1, Math.round(height * ratio));
       ctx.setTransform(canvas.width / Math.max(1, width), 0, 0, canvas.height / Math.max(1, height), 0, 0);
       const portrait = height >= width;
-      const horizon = height * (portrait ? .28 : .34);
-      const playerY = height * (portrait ? .78 : .84);
+      const playerY = height * (portrait ? .84 : .83);
+      const horizon = playerY - Math.min(height * .53, width * .72);
       Object.assign(viewport, {
         width, height, horizon, depth: (playerY - horizon) * contact,
-        focal: Math.min(width * .91, height * 1.85) * contact / (roadHalf * 2)
+        focal: Math.min(width * .86, height * 1.78) * contact / (roadHalf * 2)
       });
       const sky = ctx.createLinearGradient(0, 0, 0, height * .5);
       sky.addColorStop(0, '#54536e');
       sky.addColorStop(.52, '#a47982');
       sky.addColorStop(1, '#ffc58f');
       viewport.background = sky;
-      drawScenery();
       const backdrop = document.createElement('canvas');
-      backdrop.width = canvas.width;
-      backdrop.height = canvas.height;
-      backdrop.getContext('2d').drawImage(canvas, 0, 0);
+      const sceneWidth = width * 1.56;
+      backdrop.width = Math.max(1, Math.round(sceneWidth * .8));
+      backdrop.height = Math.max(1, Math.round(height * .8));
+      const painter = backdrop.getContext('2d');
+      painter.scale(backdrop.width / sceneWidth, backdrop.height / height);
+      painter.filter = 'blur(1px)';
+      drawScenery(painter, sceneWidth);
+      viewport.mistTop = horizon - height * .09;
+      const mist = ctx.createLinearGradient(0, viewport.mistTop, 0, horizon + viewport.depth / 52);
+      const skyline = (horizon - viewport.mistTop) / (horizon + viewport.depth / 52 - viewport.mistTop);
+      mist.addColorStop(0, 'rgba(230,194,168,0)');
+      mist.addColorStop(skyline, 'rgba(230,194,168,.97)');
+      mist.addColorStop(skyline + (1-skyline)*.24, 'rgba(230,194,168,.78)');
+      mist.addColorStop(skyline + (1-skyline)*.6, 'rgba(230,194,168,.27)');
+      mist.addColorStop(1, 'rgba(230,194,168,0)');
+      viewport.mist = mist;
+      const distantBand = document.createElement('canvas');
+      viewport.blurTop = Math.max(0, Math.floor(horizon - height * .06));
+      viewport.blurHeight = Math.ceil(horizon + viewport.depth / 120 - viewport.blurTop);
+      distantBand.width = Math.max(1, Math.round(width / 3));
+      distantBand.height = Math.max(2, Math.round(viewport.blurHeight / 3));
+      const feather = distantBand.getContext('2d').createLinearGradient(0,0,0,distantBand.height);
+      feather.addColorStop(0,'transparent');
+      feather.addColorStop(.25,'white');
+      feather.addColorStop(.75,'white');
+      feather.addColorStop(1,'transparent');
+      viewport.feather = feather;
+      viewport.distantBand = distantBand;
       viewport.backdrop = backdrop;
     }
 
     function course(world) {
-      return 25 * Math.sin(world / 135) + 6 * Math.sin(world / 49);
+      return 34 * Math.sin(world / 260) + 5 * Math.sin(world / 117);
     }
 
-    function drawScenery() {
-      const { width, height, horizon, background } = viewport;
+    function drawScenery(ctx, width) {
+      const { height, horizon, background } = viewport;
       ctx.fillStyle = background;
       ctx.fillRect(0, 0, width, height);
       const sunX = width * .74;
       const sunY = horizon * .54;
       const radius = Math.min(width, height) * .071;
-      oval('#ffdcb268', sunX, sunY, radius * 1.13, radius * 1.13);
-      oval('#ffe4ae', sunX, sunY, radius, radius);
+      oval('#ffdcb268', sunX, sunY, radius * 1.13, radius * 1.13, ctx);
+      oval('#ffe4ae', sunX, sunY, radius, radius, ctx);
       for (let i = 0; i < 10; i++) {
         const x = width * (.06 + noise(i + 110) * .87);
         const y = horizon * (.12 + noise(i + 20) * .58);
-        oval('#ffdbc73c', x, y, width * (.025 + noise(i) * .062), 1 + height * .002);
+        oval('#ffdbc73c', x, y, width * (.025 + noise(i) * .062), 1 + height * .002, ctx);
       }
       for (let layer = 0; layer < 3; layer++) {
         const base = horizon + height * (.025 * layer);
-        const colors = ['#916674', '#a16b6c', '#9d5656'];
-        const faces = ['#876374', '#925e68', '#8e5056'];
+        const colors = ['#e0beb4', '#d2ada5', '#be9087'];
+        const faces = ['#d7b4ad', '#c7a19c', '#b3847d'];
         const stride = Math.max(50, width / 14) * (1 + layer * .17);
         const ridge = [-stride, height];
         const peaks = [];
@@ -502,29 +538,33 @@
           peaks.push([x, peak, relief]);
         }
         ridge.push(width + stride * 2, height);
-        polygon(colors[layer], ridge);
+        polygon(colors[layer], ridge, ctx);
         for (const [x, peak, relief] of peaks) {
           polygon(faces[layer], [x + stride * .38, peak, x + stride * .55, peak + relief * .04,
             x + stride * .67, peak + relief * .46, x + stride * .82, peak + relief * .52,
             x + stride, base, x + stride * .59, base, x + stride * .49, peak + relief * .6,
-            x + stride * .52, peak + relief * .38]);
+            x + stride * .52, peak + relief * .38], ctx);
         }
       }
       const sand = ctx.createLinearGradient(0, horizon, 0, height);
-      sand.addColorStop(0, '#b6705b');
+      sand.addColorStop(0, '#d6a793');
       sand.addColorStop(1, '#713d44');
       ctx.fillStyle = sand;
       ctx.fillRect(0, horizon + height * .052, width, height);
     }
 
+    function heading(base) {
+      return (course(base + 1) - course(base - 1)) / 2;
+    }
+
     function projection() {
       const base = state.distance;
       const center = course(base);
-      const tangent = (course(base + 1) - course(base - 1)) / 2;
+      const tangent = heading(base);
       const camera = state.lane * laneWidth * .23;
       const { width, horizon, depth, focal } = viewport;
       return (x, z) => {
-        const curve = course(base + z) - center - tangent * Math.min(z, 115);
+        const curve = course(base + z) - center - tangent * z;
         const scale = focal / z;
         return { x: width / 2 + (x + curve - camera) * scale, y: horizon + depth / z, scale };
       };
@@ -569,13 +609,59 @@
       }
     }
 
+    function roadsideKind(index, side) {
+      // Neighbouring groups gradually drift from open scrub to denser groves.
+      const grove = .5 + .5 * Math.sin(index / 18 + side * .7);
+      const n = noise(index * 17 + side * 71);
+      if (index % 17 === 0 && side === 1) return 'sign';
+      if (n < .055) return 'hare';
+      if (n < .11) return 'tyre';
+      if (n < .25 + .22 * grove) return 'tree';
+      if (n < .53 + .15 * grove) return 'cactus';
+      return index % 4 === 0 ? 'post' : 'rock';
+    }
+
     function drawMarker(place, side, index) {
       const { x, y, scale } = place;
       if (x < -scale * 5 || x > viewport.width + scale * 5 || y > viewport.height + scale * 2.5) return;
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(scale * side, scale);
-      if (index % 4 === 0) {
+      const kind = roadsideKind(index, side);
+      const size = .82 + noise(index * 7 + side) * .35;
+      ctx.scale(size, size);
+      if (kind === 'tree') {
+        oval('#5f504654', .45, .05, 2.45, .27);
+        polygon('#685545', [-.25,0,-.17,-2.14,-1.34,-3.04,-1.17,-3.15,.03,-2.6,.72,-3.48,.88,-3.33,.16,-2.03,.22,0]);
+        for (const [x,y,r] of [[-1.42,-3.23,1.08],[-.44,-3.66,1.42],[.83,-3.52,1.32],[1.6,-3.15,.81]]) {
+          oval('#455c51', x,y,r,r*.56);
+          oval('#738569', x-.12,y-.17,r*.89,r*.36);
+        }
+      } else if (kind === 'cactus') {
+        oval('#5f504654', .24,0,.94,.18);
+        for (const [x,y,w,h] of [[-.24,-3.55,.47,3.55],[-.89,-2.52,.32,1.15],[-.82,-1.65,.78,.31],[.48,-3,.29,1.18],[.08,-2.08,.67,.29]]) {
+          box('#46776a',x,y,w,h,.14);
+          box('#8d9d77',x+.04,y+.08,.06,h-.12,.03);
+        }
+      } else if (kind === 'sign') {
+        box('#685747',-.08,-2.35,.16,2.35,.03);
+        polygon('#503f36',[0,-3.05,.72,-2.33,0,-1.61,-.72,-2.33]);
+        polygon('#efba64',[0,-2.96,.62,-2.33,0,-1.70,-.62,-2.33]);
+        polygon('#493f3c',[-.27,-2.58,-.06,-2.58,.22,-2.33,-.06,-2.08,-.27,-2.08,-.02,-2.33]);
+      } else if (kind === 'hare') {
+        oval('#65504455',0,0,.64,.12);
+        oval('#aa8064',0,-.27,.45,.26);
+        oval('#c29a78',.32,-.53,.24,.21);
+        oval('#c29a78',.23,-.83,.07,.29);
+        oval('#b78b70',.4,-.79,.065,.27);
+        oval('#efe0bf',-.41,-.26,.14,.12);
+        oval('#443c38',.41,-.57,.035,.035);
+      } else if (kind === 'tyre') {
+        oval('#65504455',.2,0,.86,.14);
+        oval('#4a4543',0,-.16,.65,.23);
+        oval('#615a53',0,-.25,.64,.18);
+        oval('#b18770',0,-.26,.32,.07);
+      } else if (kind === 'post') {
         oval('#3c263559', .1, 0, 1.9, .18);
         box('#462e37', -.15, -1.9, .3, 1.9, .07);
         box('#ffce8b', -.2, -1.93, .4, .58, .08);
@@ -746,6 +832,65 @@
       }
     }
 
+    function drawArch(project, z, finish) {
+      const p = project(0, z);
+      const half = roadHalf + .65;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.scale(p.scale, p.scale);
+      for (const side of [-1, 1]) {
+        const x = side * half;
+        box('#5a4a43',x-.15,-4.9,.30,4.9,.045);
+        box('#d7aa82',x-.21,-.85,.42,.85,.04);
+      }
+      box('#714f47',-half-.22,-5.18,half*2+.44,.43,.09);
+      if (finish) {
+        box('#f6dea4',-half-.22,-5.72,half*2+.44,1.57,.12);
+        box('#344d49',-half+.04,-5.55,half*2-.08,1.22,.10);
+        for (const side of [-1,1]) {
+          for (let i=0;i<8;i++) {
+            ctx.fillStyle = (i + Math.floor(i/4)) % 2 ? '#394c47' : '#f3e4c2';
+            ctx.fillRect(side*(half-1.85)+(i%4)*.35,-5.31+Math.floor(i/4)*.35,.36,.36);
+          }
+        }
+        ctx.fillStyle = '#fff1cc';
+        ctx.font = 'bold 1.05px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('ФИНИШ', 0, -4.55);
+        for (let row=0; row<2; row++) {
+          const a = project(0, z + row*.55);
+          const b = project(0, z + (row+1)*.55);
+          for (let i=0; i<18; i++) {
+            const x1 = -roadHalf + 2*roadHalf*i/18;
+            const x2 = x1 + 2*roadHalf/18;
+            polygon((row+i)%2 ? '#f6e5bb' : '#243337',[
+              (a.x-p.x+x1*a.scale)/p.scale,(a.y-p.y)/p.scale,(a.x-p.x+x2*a.scale)/p.scale,(a.y-p.y)/p.scale,
+              (b.x-p.x+x2*b.scale)/p.scale,(b.y-p.y)/p.scale,(b.x-p.x+x1*b.scale)/p.scale,(b.y-p.y)/p.scale]);
+          }
+        }
+      } else {
+        for (const side of [-1,1]) polygon('#aa775e',[side*half,-3.5,side*half,-4.9,side*(half-1.25),-4.9]);
+      }
+      ctx.restore();
+    }
+
+    function atmosphericPerspective() {
+      const { width, height, horizon, depth, mist, distantBand, blurTop, blurHeight } = viewport;
+      const small = distantBand.getContext('2d');
+      small.drawImage(canvas, 0, blurTop * canvas.height / height, canvas.width,
+        blurHeight * canvas.height / height, 0, 0, distantBand.width, distantBand.height);
+      small.globalCompositeOperation = 'destination-in';
+      small.fillStyle = viewport.feather;
+      small.fillRect(0,0,distantBand.width,distantBand.height);
+      small.globalCompositeOperation = 'source-over';
+      ctx.save();
+      ctx.globalAlpha = .58;
+      ctx.drawImage(distantBand, 0, blurTop, width, blurHeight);
+      ctx.restore();
+      ctx.fillStyle = mist;
+      ctx.fillRect(0, viewport.mistTop, width, horizon + depth / 52 - viewport.mistTop);
+    }
+
     function drawAlongRoad(project) {
       const props = [];
       const start = Math.floor(state.distance / 11);
@@ -764,9 +909,28 @@
         const z = objectDistance(car);
         if (z >= 5 && z <= far) props.push({ object: car, z });
       }
+      const firstArch = 320 + Math.ceil((state.distance + 4 - 320) / 490) * 490;
+      if (firstArch - state.distance < far && (state.finishAt === null || Math.abs(firstArch - state.finishAt) > 85)) {
+        props.push({ arch: 'route', z: firstArch - state.distance });
+      }
+      if (state.finishAt !== null) {
+        const z = state.finishAt - state.distance;
+        if (z > 4 && z < far) props.push({ arch: 'finish', z });
+      }
       props.push({ object: state, z: contact });
       props.sort((left, right) => right.z - left.z);
-      for (const { index, object, z } of props) {
+      atmosphericPerspective();
+      ctx.save();
+      for (const { index, object, arch, z } of props) {
+        const haze = Math.min(1, Math.max(0, (z - 52) / (far - 52)));
+        ctx.globalAlpha = 1 - haze * haze * (3 - 2*haze);
+        if (arch) {
+          ctx.save();
+          if (arch === 'finish') ctx.globalAlpha *= state.finishFade;
+          drawArch(project, z, arch === 'finish');
+          ctx.restore();
+          continue;
+        }
         if (!object) {
           for (const side of [-1, 1]) {
             const x = side * (roadHalf + .9 + noise(index * side) * (index % 4 === 0 ? 1 : 7));
@@ -780,13 +944,16 @@
           const player = object === state;
           const shake = player ? state.shake * .12 + (state.onRough ? .04 : 0) : .014;
           drawCar(project, z, object.lane, cars[player ? 'player' : object.color],
-            object.targetLane - object.lane, shake * Math.sin(state.elapsed * 49));
+            player ? state.targetLane - state.lane : 0, shake * Math.sin(state.elapsed * 49));
         }
       }
+      ctx.restore();
     }
 
     function render() {
-      ctx.drawImage(viewport.backdrop, 0, 0, viewport.width, viewport.height);
+      const { width, height, focal } = viewport;
+      const margin = width * .28;
+      ctx.drawImage(viewport.backdrop, -margin - focal * heading(state.distance), 0, width + 2 * margin, height);
       const project = projection();
       drawRoad(project);
       drawAlongRoad(project);
