@@ -154,6 +154,25 @@
       .panel p { margin: 8px 0; }
       .results { margin: 8px 0; }
     }
+    .tools { display: flex; gap: 7px; pointer-events: auto; }
+    #options { background: #172725eb; border: 1px solid var(--edge); border-radius: 12px; width: 46px; height: 48px; font-size: 1.4rem; }
+    #signals { pointer-events: none; position: absolute; top: 24%; left: 50%; transform: translateX(-50%); display: flex; gap: clamp(5px,1vw,12px); padding: 9px 13px; border: 2px solid #6c7871; border-radius: 15px; background: #182022; box-shadow: 0 5px 20px #1117; }
+    #signals i { width: clamp(22px,6vw,41px); aspect-ratio: 1; border-radius: 50%; background: #333d3a; box-shadow: inset 0 2px 6px #0008; }
+    #signals .red { background: #ff5747; box-shadow: 0 0 9px #fc604c99; }
+    #signals .green { background: #adf477; box-shadow: 0 0 12px #9ee76f88; }
+    dialog { color: var(--ink); background: #172b28; border: 1px solid var(--edge); border-radius: 17px; width: min(94vw, 460px); max-height: 88vh; max-height: 88dvh; padding: 0; }
+    dialog::backdrop { background: #102323b8; }
+    .prefs { padding: 16px 20px; }
+    .prefs h2 { margin: 0; }
+    .prefs p { margin: 4px 0 12px; color: var(--muted); font-size: .9rem; }
+    .presets { display: flex; gap: 5px; margin-bottom: 12px; }
+    .presets button, #defaults { min-height: 40px; border-radius: 8px; border: 1px solid var(--edge); background: transparent; padding: 4px 8px; }
+    .presets button { flex: 1; }
+    .presets [aria-pressed=true] { color: var(--dark); background: var(--lime); }
+    .setting { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: baseline; margin: 7px 0; }
+    .setting input { grid-column: 1/-1; width: 100%; margin: 0; height: 24px; accent-color: var(--lime); }
+    .setting output { color: var(--lime); font-variant-numeric: tabular-nums; }
+    .prefs footer { display: flex; gap: 8px; position: sticky; bottom: 0; background: #172b28; padding: 8px 0 0; }
   </style>
 </head>
 <body>
@@ -165,7 +184,7 @@
           <div class="clock" aria-label="Оставшееся время"><span id="time">1:00</span></div>
           <div class="speed"><span id="speed">88</span> <small>км/ч</small></div>
         </div>
-        <button id="pause" type="button" aria-label="Пауза">Ⅱ</button>
+        <div class="tools"><button id="options" aria-label="Настройки заезда">⚙</button><button id="pause" type="button" aria-label="Пауза">Ⅱ</button></div>
       </div>
       <div id="warning" class="warning" role="status" hidden>
         <div class="lanes" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -177,6 +196,7 @@
         <button type="button" id="right" aria-label="Перестроиться вправо">›</button>
       </div>
     </div>
+    <div id="signals" role="status" aria-label="Стартовый светофор" hidden><i></i><i></i><i></i><i></i><i></i></div>
     <div id="overlay" class="overlay">
       <section class="panel" aria-labelledby="title">
         <h1 id="title">Медный перевал</h1>
@@ -189,9 +209,19 @@
         </div>
         <button id="primary" class="primary" type="button">Начать заезд</button>
         <button id="retry" class="secondary" type="button" hidden>Начать заново</button>
+        <button id="menuOptions" class="secondary" type="button">Настройки</button>
         <p id="controls" class="help">Коснитесь левой или правой половины экрана либо смахните в нужную сторону. На клавиатуре — стрелки или A / D.</p>
       </section>
     </div>
+    <dialog id="settingsDialog" aria-labelledby="prefsTitle"><div class="prefs">
+      <h2 id="prefsTitle">Настройки заезда</h2>
+      <p>Изменения применятся при следующем старте.</p>
+      <div class="presets"><button data-profile="0">Легко</button><button data-profile="1">Нормально</button><button data-profile="2">Сложно</button></div>
+      <p id="customProfile" hidden>Пользовательский профиль</p>
+      <div id="sliders"></div>
+      <label><input id="adaptive" type="checkbox"> Учитывать прошлую среднюю скорость при старте</label>
+      <footer><button id="defaults">Сбросить</button><button id="closePrefs" class="primary">Готово</button></footer>
+    </div></dialog>
   </main>
   <script>
     'use strict';
@@ -201,10 +231,42 @@
     const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
     const signLanes = [...document.querySelectorAll('.lanes span')];
     const duration = 60;
-    const topSpeed = 235;
-    const accelerationTime = 38;
+    const lightInterval = .46;
+    const greenAt = 5 * lightInterval;
+    const settingsKey = 'copper-pass-settings-v1';
+    // key, label, unit, min, max, increment, easy / normal / hard
+    const settingsFields = [
+      ['start','Стартовая скорость','км/ч',20,160,1,88,108,130],
+      ['max','Максимальная скорость','км/ч',40,280,1,195,245,275],
+      ['accel','Разгон до 95% прироста','с',10,180,1,110,85,60],
+      ['loss','Потеря скорости на разбитой дороге','%',0,80,1,20,32,45],
+      ['recovery','Разгон после удара','км/ч за с',5,60,1,55,45,35],
+      ['grace','Защита после удара','с',0.5,4,0.1,2,1.2,.7],
+      ['gap','Интервал между препятствиями','с',.5,3,.1,2.4,1.8,1.3],
+      ['near','Шанс близкого ряда','%',0,80,1,8,20,38],
+      ['spacing','Зазор близкого ряда','с',.55,1.4,.05,1.4,.9,.55],
+      ['double','Шанс двойного ряда','%',0,80,1,4,12,24]
+    ];
+    function preset(index) {
+      return { ...Object.fromEntries(settingsFields.map(f => [f[0], f[6+index]])), adaptive: true };
+    }
+    function loadSettings() {
+      const result = preset(1);
+      try {
+        const saved = JSON.parse(localStorage.getItem(settingsKey)) || {};
+        for (const [key,,,min,max,step] of settingsFields) {
+          if (Number.isFinite(saved[key])) result[key] = Number((min + Math.round((Math.min(max,Math.max(min,saved[key]))-min)/step)*step).toFixed(2));
+        }
+        if (typeof saved.adaptive === 'boolean') result.adaptive = saved.adaptive;
+        result.start = Math.min(result.start, result.max);
+      } catch {}
+      return result;
+    }
+    let settings = loadSettings();
+    let race = { ...settings };
+    let pausedFrom = 'playing';
     const finishLead = 7;
-    const contact = 21;
+    const contact = 3;
     const far = 410;
     const roadHalf = 6.9;
     const laneWidth = roadHalf * 2 / 3;
@@ -236,11 +298,22 @@
 
     function generateRoad() {
       while (state.nextAt < state.distance + far + 80) {
-        const rough = Math.random() < .58;
-        const length = rough ? Math.round(14 + Math.random() * 48) : 1.6;
-        const lane = Math.floor(Math.random() * 3) - 1;
-        state.objects.push({ type: rough ? 'rough' : 'rock', lane, at: state.nextAt, length });
-        state.nextAt += length + 90 + Math.random() * 55;
+        const previous = state.objects.at(-1);
+        const close = state.closeRow && previous;
+        const double = !close && Math.random()*100 < race.double;
+        let lane = Math.floor(Math.random()*3)-1;
+        if (close) lane = previous.lane === 0 ? (Math.random()<.5 ? -1 : 1) : 0;
+        const lanes = double ? [0,-state.clearLane] : [lane];
+        let end = state.nextAt;
+        for (const blocked of lanes) {
+          const rough = Math.random() < .58;
+          const length = rough ? Math.round(14 + Math.random()*48) : 1.6;
+          state.objects.push({type: rough ? 'rough' : 'rock', lane: blocked, at: state.nextAt, length});
+          end = Math.max(end, state.nextAt + length);
+        }
+        state.closeRow = !double && Math.random()*100 < race.near;
+        const seconds = state.closeRow ? race.spacing : race.gap * (.83 + Math.random()*.34);
+        state.nextAt = end + Math.max(double ? .65 : .46,seconds) * race.max / 3.6;
       }
     }
 
@@ -249,13 +322,17 @@
     }
 
     function resetRace() {
-      const lastAverage = readNumber(averageKey);
-      const startingSpeed = lastAverage ? Math.round(Math.max(70, Math.min(140, lastAverage * .62))) : 88;
+      race = { ...settings };
+      const lastAverage = race.adaptive ? readNumber(averageKey) : 0;
+      const startingSpeed = Math.min(race.max, race.start+22, Math.max(race.start,Math.round(lastAverage*.62)));
+      const clearLane = Math.random() < .5 ? 1 : -1;
       Object.assign(state, {
         speed: startingSpeed, lane: 0, targetLane: 0, distance: 0, elapsed: 0, speedSum: 0,
         hits: 0, stopFor: 0, finishAt: null, finishFade: 0, shake: 0, feedbackUntil: 0, warning: null,
         objects: opening.map(object => ({ ...object })), nextAt: 630,
-        rivals: [newRival(65, -1), newRival(168, 1)], onRough: false
+        rivals: [newRival(65, -clearLane), newRival(168, 0)], onRough: false,
+        clearLane, closeRow: false, countdown: 0, invulnerableUntil: 0,
+        recoverTo: 0, roughLimit: race.max
       });
       ui.warning.hidden = true;
       ui.impact.hidden = true;
@@ -267,7 +344,8 @@
 
     function setMode(mode) {
       state.mode = mode;
-      const playing = mode === 'playing';
+      const playing = mode === 'playing' || mode === 'countdown';
+      ui.signals.hidden = !(mode === 'countdown' || (mode === 'playing' && state.elapsed < .65));
       ui.overlay.hidden = playing;
       ui.hud.hidden = !playing;
       ui.retry.hidden = mode !== 'paused';
@@ -287,7 +365,22 @@
 
     function startRace() {
       resetRace();
-      setMode('playing');
+      setMode('countdown');
+      ui.speed.textContent = '0';
+      updateSignals();
+    }
+
+    function updateSignals() {
+      const green = state.mode === 'playing';
+      ui.signals.hidden = green && state.elapsed >= .65;
+      if (ui.signals.hidden) return;
+      if (green && state.elapsed === 0) ui.speed.textContent = Math.round(state.speed);
+      const count = Math.min(5, 1 + Math.floor(state.countdown/lightInterval));
+      Array.from(ui.signals.children).forEach((lamp,i) => {
+        lamp.className = green ? 'green' : i < count ? 'red' : '';
+      });
+      const label = green ? 'Старт' : 'Красные огни: ' + count;
+      if (ui.signals.getAttribute('aria-label') !== label) ui.signals.setAttribute('aria-label',label);
     }
 
     function finishRace() {
@@ -308,6 +401,7 @@
     }
 
     function pauseRace() {
+      pausedFrom = state.mode;
       setMode('paused');
       ui.primary.focus({ preventScroll: true });
     }
@@ -322,10 +416,18 @@
     }
 
     function collide(object) {
+      if (state.elapsed < state.invulnerableUntil) return;
       if (state.elapsed < duration) state.hits++;
-      state.stopFor = .42;
-      state.shake = 1;
-      state.speed = 0;
+      state.invulnerableUntil = state.elapsed + race.grace;
+      state.recoverTo = Math.max(state.speed,state.recoverTo);
+      if (object.type === 'rough') {
+        state.speed *= 1 - race.loss/100;
+        state.shake = .38;
+      } else {
+        state.stopFor = .18;
+        state.speed = 0;
+        state.shake = 1;
+      }
       state.feedbackUntil = state.elapsed + 1.25;
       ui.impact.textContent = hazards[object.type].hit;
     }
@@ -338,13 +440,15 @@
       ui.warning.hidden = !obstacle;
       if (!obstacle) return;
       const hazard = hazards[obstacle.type];
-      const laneName = ['слева', 'по центру', 'справа'][obstacle.lane + 1];
-      signLanes.forEach((lane, index) => {
-        const blocked = index === obstacle.lane + 1;
-        lane.classList.toggle('blocked', blocked);
-        lane.textContent = blocked ? hazard.symbol : '';
+      const row = state.objects.filter(o => o.at === obstacle.at);
+      const positions = ['слева','по центру','справа'];
+      signLanes.forEach((lane,index) => {
+        const block = row.find(o => o.lane === index-1);
+        lane.classList.toggle('blocked', Boolean(block));
+        lane.textContent = block ? hazards[block.type].symbol : '';
       });
-      ui['warning-label'].textContent = `${hazard.label} ${laneName}`;
+      ui['warning-label'].textContent = row.length === 1 ? hazard.label+' '+positions[obstacle.lane+1]
+        : 'Проезд '+positions[state.clearLane+1];
     }
 
     function updateRival(car, leader, tick) {
@@ -363,10 +467,23 @@
       const [rear, front] = state.rivals;
       updateRival(front, null, tick);
       updateRival(rear, front, tick);
-      if (objectDistance(rear) < 4) {
+      if (objectDistance(rear) < 1) {
         const at = Math.max(state.distance + far + 5, front.at + 85 + Math.random() * 65);
-        state.rivals = [front, newRival(at, Math.floor(Math.random() * 3) - 1)];
+        state.rivals = [front, newRival(at, Math.random() < .5 ? 0 : -state.clearLane)];
       }
+    }
+
+    // Integrate the linear recovery and subsequent cruising curve over the same time interval.
+    function advanceSpeed(speed, seconds, limit, restore) {
+      const boost = Math.min(seconds, Math.max(0, Math.min(restore,limit)-speed) / race.recovery);
+      const recovered = speed + race.recovery*boost;
+      const time = seconds-boost;
+      const tau = race.accel / Math.log(20);
+      const gain = -Math.expm1(-time/tau);
+      return {
+        speed: recovered + (limit-recovered)*gain,
+        metres: ((speed+recovered)*.5*boost + limit*time - (limit-recovered)*tau*gain)/3.6
+      };
     }
 
     function step(tick) {
@@ -377,41 +494,55 @@
       const previousSpeed = state.speed;
       const movingTime = Math.max(0, tick - state.stopFor);
       state.stopFor = Math.max(0, state.stopFor - tick);
-      const limit = state.onRough ? 66 : topSpeed;
-      const tau = accelerationTime * limit / topSpeed;
-      const gain = -Math.expm1(-movingTime / tau);
-      state.speed += (limit - state.speed) * gain;
-      const travel = (limit * movingTime - (limit - previousSpeed) * tau * gain) / 3.6;
-      state.distance += travel;
+      const motion = advanceSpeed(state.speed, movingTime, state.onRough ? state.roughLimit : race.max,
+        state.onRough ? Math.max(state.recoverTo, race.start*.85) : state.recoverTo);
+      state.speed = motion.speed;
+      state.distance += motion.metres;
+      if (state.speed >= state.recoverTo - .001) state.recoverTo = 0;
       state.speedSum += scoredTime * (previousSpeed + state.speed) / 2;
       state.onRough = false;
       for (const object of state.objects) {
         const progress = contact - objectDistance(object);
         if (progress < 0 || progress > object.length || Math.abs(state.lane - object.lane) >= .5) continue;
+        if (object.type === 'rough' && !state.onRough) {
+          if (object.limit === undefined) {
+            object.limit = Math.min(race.max, Math.max(race.start*.85, state.speed*(1-race.loss/160)));
+          }
+          state.roughLimit = object.limit;
+        }
         if (!object.hit) {
           collide(object);
           object.hit = true;
         }
         if (object.type === 'rough') {
           state.onRough = true;
-          state.speed = Math.min(state.speed, 66);
+          state.speed = Math.min(state.speed, state.roughLimit);
         }
       }
       updateTraffic(tick);
-      state.objects = state.objects.filter(object => objectDistance(object) + object.length > 4);
+      state.objects = state.objects.filter(object => objectDistance(object) + object.length > 1);
       generateRoad();
       if (state.finishAt === null && state.elapsed >= duration - finishLead) {
         const t = Math.max(0, duration - state.elapsed);
-        const metres = (topSpeed * t + (topSpeed - state.speed) * accelerationTime * Math.expm1(-t / accelerationTime)) / 3.6;
+        const metres = advanceSpeed(state.speed, Math.max(0,t-state.stopFor), race.max, state.recoverTo).metres;
         state.finishAt = state.distance + contact + metres;
       }
       if (state.finishAt !== null) state.finishFade = Math.min(1, state.finishFade + tick * 2);
     }
 
     function update(dt) {
+      if (state.mode === 'countdown') {
+        const wait = Math.min(dt,greenAt-state.countdown);
+        state.countdown += wait;
+        dt -= wait;
+        if (state.countdown >= greenAt-1e-8) setMode('playing');
+        updateSignals();
+        if (dt <= 0 || state.mode === 'countdown') return;
+      }
       const steps = Math.max(1, Math.ceil(dt * 60));
       for (let i = 0; i < steps; i++) step(dt / steps);
       updateWarning();
+      if (!ui.signals.hidden) updateSignals();
       const remaining = Math.ceil(Math.max(0, duration - state.elapsed));
       const clock = remaining === 0 ? `${Math.max(0, Math.ceil(state.finishAt - state.distance - contact))} м` : `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
       if (ui.time.textContent !== clock) {
@@ -460,11 +591,11 @@
       canvas.height = Math.max(1, Math.round(height * ratio));
       ctx.setTransform(canvas.width / Math.max(1, width), 0, 0, canvas.height / Math.max(1, height), 0, 0);
       const portrait = height >= width;
-      const playerY = height * (portrait ? .84 : .83);
-      const horizon = playerY - Math.min(height * .53, width * .72);
+      const playerY = height * .87;
+      const horizon = height * (portrait ? .46 : .42);
       Object.assign(viewport, {
         width, height, horizon, depth: (playerY - horizon) * contact,
-        focal: Math.min(width * .86, height * 1.78) * contact / (roadHalf * 2)
+        focal: Math.min(width * .78, height * 1.5)
       });
       const sky = ctx.createLinearGradient(0, 0, 0, height * .5);
       sky.addColorStop(0, '#54536e');
@@ -561,7 +692,7 @@
       const base = state.distance;
       const center = course(base);
       const tangent = heading(base);
-      const camera = state.lane * laneWidth * .23;
+      const camera = state.lane * laneWidth;
       const { width, horizon, depth, focal } = viewport;
       return (x, z) => {
         const curve = course(base + z) - center - tangent * z;
@@ -598,10 +729,10 @@
       ribbon('#e0a177', -roadHalf - .08, roadHalf + .08);
       ribbon('#304448', -roadHalf, roadHalf);
       // Dash endpoints belong to the road, so they scroll continuously.
-      const phase = state.distance % 15;
-      for (let at = -phase; at < far; at += 15) {
+      const phase = state.distance % 10;
+      for (let at = -phase; at < far; at += 10) {
         const front = Math.max(nearZ, at);
-        const back = Math.min(far, at + 5.6);
+        const back = Math.min(far, at + 3.8);
         if (front >= back) continue;
         for (const edge of [-roadHalf / 3, roadHalf / 3]) {
           strip('#f1d8aa', project(edge, back), project(edge, front), -.065, .065);
@@ -797,7 +928,6 @@
     }
 
     const cars = {
-      player: buildCar(['#164b49', '#217d73', '#39a18a', '#77cbb0'], '#e7eea5'),
       amber: buildCar(['#794a45', '#b56249', '#d48557', '#e9a874'], '#ffe1a4'),
       blue: buildCar(['#314b60', '#426b83', '#5b8da4', '#91b5bc'], '#dddbc2')
     };
@@ -897,27 +1027,26 @@
       const end = Math.floor((state.distance + far) / 11);
       for (let index = start; index <= end; index++) {
         const z = index * 11 + noise(index) * 7 - state.distance;
-        if (z > 7 && z < far) props.push({ index, z });
+        if (z > 1.4 && z < far) props.push({ index, z });
       }
       for (const object of state.objects) {
         const z = objectDistance(object);
         if (object.type === 'rough') {
-          if (z < far && z + object.length > 4) drawRough(project, object, z);
-        } else if (z <= far && z >= 5) props.push({ object, z });
+          if (z < far && z + object.length > 1) drawRough(project, object, z);
+        } else if (z <= far && z >= 1.2) props.push({ object, z });
       }
       for (const car of state.rivals) {
         const z = objectDistance(car);
-        if (z >= 5 && z <= far) props.push({ object: car, z });
+        if (z >= 2.1 && z <= far) props.push({ object: car, z });
       }
-      const firstArch = 320 + Math.ceil((state.distance + 4 - 320) / 490) * 490;
+      const firstArch = 320 + Math.ceil((state.distance + 1 - 320) / 490) * 490;
       if (firstArch - state.distance < far && (state.finishAt === null || Math.abs(firstArch - state.finishAt) > 85)) {
         props.push({ arch: 'route', z: firstArch - state.distance });
       }
       if (state.finishAt !== null) {
         const z = state.finishAt - state.distance;
-        if (z > 4 && z < far) props.push({ arch: 'finish', z });
+        if (z > 1 && z < far) props.push({ arch: 'finish', z });
       }
-      props.push({ object: state, z: contact });
       props.sort((left, right) => right.z - left.z);
       atmosphericPerspective();
       ctx.save();
@@ -941,12 +1070,56 @@
         if (object.type === 'rock') {
           drawRock(project(object.lane * laneWidth, z), object);
         } else {
-          const player = object === state;
-          const shake = player ? state.shake * .12 + (state.onRough ? .04 : 0) : .014;
-          drawCar(project, z, object.lane, cars[player ? 'player' : object.color],
-            player ? state.targetLane - state.lane : 0, shake * Math.sin(state.elapsed * 49));
+          drawCar(project, z, object.lane, cars[object.color], 0, .014 * Math.sin(state.elapsed * 49));
         }
       }
+      ctx.restore();
+    }
+
+    function drawCockpit() {
+      const {width:w, height:h} = viewport;
+      const wheel = Math.min(w*.205,h*.20);
+      const turn = state.targetLane - state.lane;
+      const bump = (state.shake*2.7 + (state.onRough ? .85 : .22)) * Math.sin(state.elapsed*49);
+      ctx.save();
+      ctx.translate(0,bump);
+      // The bonnet and the dashboard stay attached to the driver's seat.
+      ctx.fillStyle = '#32796e';
+      ctx.beginPath();
+      ctx.moveTo(-2,h); ctx.quadraticCurveTo(w*.07,h*.89,w*.24,h*.861);
+      ctx.bezierCurveTo(w*.39,h*.838,w*.68,h*.841,w*.81,h*.873);
+      ctx.quadraticCurveTo(w*.94,h*.895,w+2,h); ctx.fill();
+      polygon('#85b7a0',[w*.21,h*.884,w*.29,h*.86,w*.38,h*.852,w*.28,h*.884]);
+      polygon('#c6d995',[w*.464,h*.849,w*.494,h*.847,w*.49,h*.91,w*.442,h*.91]);
+      ctx.fillStyle='#192628';
+      ctx.beginPath(); ctx.moveTo(-2,h*.925);
+      ctx.bezierCurveTo(w*.23,h*.873,w*.76,h*.873,w+2,h*.925);
+      ctx.lineTo(w+2,h+6); ctx.lineTo(-2,h+6); ctx.fill();
+      const cx=w*.5, cy=h-wheel*.31;
+      ctx.fillStyle = '#101c1f';
+      ctx.beginPath();
+      ctx.ellipse(cx,h*.95,wheel*.75,wheel*.37,0,Math.PI,2*Math.PI);
+      ctx.fill();
+      const rpm = Math.round(7*state.speed/race.max);
+      for (let i=0;i<7;i++) {
+        const lit = state.mode !== 'countdown' && i < rpm;
+        box(lit ? (i>4?'#dfb768':'#81ad91'):'#384a48',cx+(i-3.5)*wheel*.114,h*.933,wheel*.084,wheel*.045,1);
+      }
+      ctx.translate(cx,cy);
+      ctx.rotate(turn*.36);
+      function arc(radius,from,to,color,thickness) {
+        ctx.beginPath(); ctx.arc(0,0,radius,from,to);
+        ctx.strokeStyle=color; ctx.lineWidth=thickness; ctx.lineCap='round'; ctx.stroke();
+      }
+      arc(wheel,0,Math.PI*2,'#0e191a',wheel*.22);
+      arc(wheel*.99,Math.PI*1.06,Math.PI*1.94,'#3d5050',wheel*.13);
+      arc(wheel*1.052,Math.PI*1.17,Math.PI*1.79,'#72817a',wheel*.022);
+      for (const side of [-1,1]) {
+        polygon('#586b67',[side*wheel*.94,-wheel*.23,side*wheel*.87,-wheel*.04,side*wheel*.30,wheel*.14,side*wheel*.23,-wheel*.1]);
+      }
+      oval('#243435',0,0,wheel*.39,wheel*.27);
+      polygon('#91bba0',[-wheel*.10,-wheel*.07,0,-wheel*.14,wheel*.10,-wheel*.07,0,-wheel*.01]);
+      arc(wheel,1.477*Math.PI,1.523*Math.PI,'#e1e892',wheel*.16);
       ctx.restore();
     }
 
@@ -957,6 +1130,7 @@
       const project = projection();
       drawRoad(project);
       drawAlongRoad(project);
+      drawCockpit();
     }
 
     let previousFrame = performance.now();
@@ -964,7 +1138,7 @@
     function frame(now) {
       const dt = Math.max(0, Math.min(.25, (now - previousFrame) / 1000));
       previousFrame = now;
-      if (state.mode === 'playing') {
+      if (state.mode === 'playing' || state.mode === 'countdown') {
         update(dt);
         redraw = true;
       }
@@ -975,8 +1149,70 @@
       requestAnimationFrame(frame);
     }
 
+    function refreshSettings() {
+      for (const [key,,unit] of settingsFields) {
+        const input = document.getElementById('pref-'+key);
+        input.value = settings[key];
+        input.nextElementSibling.value = settings[key] + ' ' + unit;
+      }
+      ui.adaptive.checked = settings.adaptive;
+      document.querySelectorAll('[data-profile]').forEach(button => {
+        const values = preset(Number(button.dataset.profile));
+        const active = Object.keys(values).every(key => settings[key] === values[key]);
+        button.setAttribute('aria-pressed',String(active));
+      });
+      ui.customProfile.hidden = Boolean(ui.settingsDialog.querySelector('[aria-pressed=true]'));
+    }
+    function saveSettings() {
+      try { localStorage.setItem(settingsKey,JSON.stringify(settings)); } catch {}
+      refreshSettings();
+    }
+    for (const [key,label,unit,min,max,step] of settingsFields) {
+      const row = document.createElement('label');
+      row.className = 'setting';
+      const caption = document.createElement('span');
+      caption.textContent = label;
+      const input = document.createElement('input');
+      input.id = 'pref-'+key;
+      input.type = 'range';
+      input.min = min;
+      input.max = max;
+      input.step = step;
+      const output = document.createElement('output');
+      output.htmlFor.add(input.id);
+      input.style.gridRow = '2';
+      output.style.gridArea = '1 / 2';
+      row.append(caption,input,output);
+      ui.sliders.append(row);
+      input.addEventListener('input', () => {
+        settings[key] = Number(input.value);
+        if (key === 'start') settings.max = Math.max(settings.max,settings.start);
+        if (key === 'max') settings.start = Math.min(settings.start,settings.max);
+        saveSettings();
+      });
+    }
+    ui.adaptive.addEventListener('change', () => {
+      settings.adaptive = ui.adaptive.checked;
+      saveSettings();
+    });
+    function applyPreset(index) {
+      settings = preset(index);
+      saveSettings();
+    }
+    document.querySelectorAll('[data-profile]').forEach(button =>
+      button.addEventListener('click', () => applyPreset(Number(button.dataset.profile))));
+    ui.defaults.addEventListener('click', () => applyPreset(1));
+    function openSettings() {
+      if (['countdown','playing'].includes(state.mode)) pauseRace();
+      refreshSettings();
+      ui.settingsDialog.showModal();
+    }
+    ui.options.addEventListener('click', openSettings);
+    ui.menuOptions.addEventListener('click', openSettings);
+    ui.closePrefs.addEventListener('click', () => ui.settingsDialog.close());
+
     ui.primary.addEventListener('click', () => {
-      if (state.mode === 'paused') setMode('playing');
+      if (state.mode === 'paused') setMode(pausedFrom);
       else startRace();
     });
     ui.retry.addEventListener('click', startRace);
@@ -984,10 +1220,10 @@
     ui.left.addEventListener('click', () => steer(-1));
     ui.right.addEventListener('click', () => steer(1));
     document.addEventListener('keydown', event => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || ui.settingsDialog.open) return;
       if (event.code === 'Escape' && !event.repeat) {
-        if (state.mode === 'playing') pauseRace();
-        else if (state.mode === 'paused') setMode('playing');
+        if (state.mode === 'playing' || state.mode === 'countdown') pauseRace();
+        else if (state.mode === 'paused') setMode(pausedFrom);
         return;
       }
       if (state.mode !== 'playing' || !['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(event.code)) return;
@@ -1016,7 +1252,7 @@
       if (event.pointerId === gesture?.id) gesture = null;
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && state.mode === 'playing') pauseRace();
+      if (document.hidden && ['countdown','playing'].includes(state.mode)) pauseRace();
     });
     window.addEventListener('resize', () => {
       resize();
