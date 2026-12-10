@@ -173,6 +173,13 @@
     .setting input { grid-column: 1/-1; width: 100%; margin: 0; height: 24px; accent-color: var(--lime); }
     .setting output { color: var(--lime); font-variant-numeric: tabular-nums; }
     .prefs footer { display: flex; gap: 8px; position: sticky; bottom: 0; background: #172b28; padding: 8px 0 0; }
+    .warning { background: #fff; border: 3px solid #111; color: #111; border-radius: 14px; padding: 5px 7px; min-width: 0; box-shadow: 0 3px 0 #0003; transition: left .18s ease-out; }
+    .lanes { gap: 0; margin-bottom: 2px; }
+    .lanes span { width: 30px; height: 44px; background: transparent; border-radius: 0; color: #111; font-size: 1.7rem; font-weight: 900; border-left: 3px dashed #8a8a8a; }
+    .lanes span:first-child { border-left: 0; }
+    .lanes .blocked { background: transparent; color: #111; }
+    .warning .caption { color: #222; font-size: .6rem; }
+    .instruments .speed { display: none; }
   </style>
 </head>
 <body>
@@ -286,8 +293,8 @@
     const storageKey = 'copper-pass-record-v1';
     const averageKey = 'copper-pass-average-v1';
     const hazards = {
-      rock: { label: 'Камни', hit: 'Удар о камни', symbol: '◆' },
-      rough: { label: 'Разбитая полоса', hit: 'Скорость упала', symbol: '≋' },
+      rock: { label: 'Перекати-поле', hit: 'Удар о перекати-поле', symbol: '✕' },
+      rough: { label: 'Разбитая полоса', hit: 'Скорость упала', symbol: 'T' },
       car: { hit: 'Столкновение' }
     };
     const opening = [
@@ -459,6 +466,7 @@
         lane.classList.toggle('blocked', Boolean(block));
         lane.textContent = block ? hazards[block.type].symbol : '';
       });
+      ui.warning.style.left = row.length === 1 ? ['22%','50%','78%'][obstacle.lane+1] : '50%';
       ui['warning-label'].textContent = row.length === 1 ? hazard.label+' '+positions[obstacle.lane+1]
         : 'Проезд '+positions[state.clearLane+1];
     }
@@ -515,8 +523,13 @@
       state.speedSum += scoredTime * (previousSpeed + state.speed) / 2;
       state.onRough = false;
       for (const object of state.objects) {
+        if (object.type !== 'rock' || object.rollT0 !== undefined) continue;
+        const gap = objectDistance(object) - contact;
+        if (gap < 6 || gap / Math.max(1, courseRate(state.speed)) < rollLead) object.rollT0 = state.elapsed;
+      }
+      for (const object of state.objects) {
         const progress = contact - objectDistance(object);
-        if (progress < 0 || progress - travel > object.length || Math.abs(state.lane - object.lane) >= .5) continue;
+        if (progress < 0 || progress - travel > object.length || Math.abs(state.lane - (object.type === 'rock' ? weedX(object).x : object.lane)) >= .5) continue;
         if (!object.hit) {
           collide(object);
           object.hit = true;
@@ -624,9 +637,8 @@
         focal: Math.min(width * .78, height * 1.5)
       });
       const sky = ctx.createLinearGradient(0, 0, 0, height * .5);
-      sky.addColorStop(0, '#54536e');
-      sky.addColorStop(.52, '#a47982');
-      sky.addColorStop(1, '#ffc58f');
+      sky.addColorStop(0, '#b3ecd7');
+      sky.addColorStop(1, '#c9f6e7');
       viewport.background = sky;
       const backdrop = document.createElement('canvas');
       const sceneWidth = width * 1.56;
@@ -639,11 +651,11 @@
       viewport.mistTop = horizon - height * .09;
       const mist = ctx.createLinearGradient(0, viewport.mistTop, 0, horizon + viewport.depth / 52);
       const skyline = (horizon - viewport.mistTop) / (horizon + viewport.depth / 52 - viewport.mistTop);
-      mist.addColorStop(0, 'rgba(230,194,168,0)');
-      mist.addColorStop(skyline, 'rgba(230,194,168,.97)');
-      mist.addColorStop(skyline + (1-skyline)*.24, 'rgba(230,194,168,.78)');
-      mist.addColorStop(skyline + (1-skyline)*.6, 'rgba(230,194,168,.27)');
-      mist.addColorStop(1, 'rgba(230,194,168,0)');
+      mist.addColorStop(0, 'rgba(228,224,166,0)');
+      mist.addColorStop(skyline, 'rgba(228,224,166,.97)');
+      mist.addColorStop(skyline + (1-skyline)*.24, 'rgba(228,224,166,.78)');
+      mist.addColorStop(skyline + (1-skyline)*.6, 'rgba(228,224,166,.27)');
+      mist.addColorStop(1, 'rgba(228,224,166,0)');
       viewport.mist = mist;
       const distantBand = document.createElement('canvas');
       viewport.blurTop = Math.max(0, Math.floor(horizon - height * .06));
@@ -668,26 +680,28 @@
       const { height, horizon, background } = viewport;
       ctx.fillStyle = background;
       ctx.fillRect(0, 0, width, height);
-      const sunX = width * .74;
-      const sunY = horizon * .54;
-      const radius = Math.min(width, height) * .071;
-      oval('#ffdcb268', sunX, sunY, radius * 1.13, radius * 1.13, ctx);
-      oval('#ffe4ae', sunX, sunY, radius, radius, ctx);
-      for (let i = 0; i < 10; i++) {
-        const x = width * (.06 + noise(i + 110) * .87);
-        const y = horizon * (.12 + noise(i + 20) * .58);
-        oval('#ffdbc73c', x, y, width * (.025 + noise(i) * .062), 1 + height * .002, ctx);
+      for (let i = 0; i < 7; i++) {
+        const x = width * (.04 + i * .145 + noise(i + 110) * .08);
+        const y = horizon * (.2 + noise(i + 20) * .5);
+        const k = Math.min(width, height) * (.07 + noise(i) * .06);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x - k * 2, y - k * 1.5, k * 4, k * 1.5);
+        ctx.clip();
+        for (const [dx, dy, r] of [[-.95,0,.5],[-.4,-.3,.8],[.35,-.2,.68],[1,0,.48],[0,-.1,.55]])
+          oval(i % 2 ? '#e2f8ee' : '#d9f5e9', x + dx * k, y + dy * k, r * k, r * k, ctx);
+        ctx.restore();
       }
       for (let layer = 0; layer < 3; layer++) {
         const base = horizon + height * (.025 * layer);
-        const colors = ['#e0beb4', '#d2ada5', '#be9087'];
-        const faces = ['#d7b4ad', '#c7a19c', '#b3847d'];
+        const colors = ['#c3e6d0', '#d4e0a6', '#dcc673'];
+        const faces = ['#bbe0c9', '#cbd69b', '#d3bc6a'];
         const stride = Math.max(50, width / 14) * (1 + layer * .17);
         const ridge = [-stride, height];
         const peaks = [];
         for (let i = -1; i <= width / stride + 1; i++) {
           const x = stride * i;
-          const relief = horizon * (.08 + noise(i + 31 * layer) * .29);
+          const relief = horizon * (.035 + noise(i + 31 * layer) * .11);
           const peak = base - relief;
           ridge.push(x, base - relief * .4, x + stride * .27, peak + relief * .12,
             x + stride * .38, peak, x + stride * .55, peak + relief * .04,
@@ -704,8 +718,8 @@
         }
       }
       const sand = ctx.createLinearGradient(0, horizon, 0, height);
-      sand.addColorStop(0, '#d6a793');
-      sand.addColorStop(1, '#713d44');
+      sand.addColorStop(0, '#e6c056');
+      sand.addColorStop(1, '#dcb048');
       ctx.fillStyle = sand;
       ctx.fillRect(0, horizon + height * .052, width, height);
     }
@@ -759,17 +773,18 @@
         ctx.closePath();
         ctx.fill();
       }
-      ribbon('#b86e56', -roadHalf - .5, roadHalf + .5);
-      ribbon('#e0a177', -roadHalf - .08, roadHalf + .08);
-      ribbon('#304448', -roadHalf, roadHalf);
+      ribbon('#80552a', -roadHalf - .5, roadHalf + .5);
+      ribbon('#a77a40', -roadHalf - .08, roadHalf + .08);
+      ribbon('#bb8c4c', -roadHalf, roadHalf);
       // Dash endpoints belong to the road, so they scroll continuously.
+      for (const edge of [-roadHalf + .55, roadHalf - .55]) strip('#fff', project(edge, far), project(edge, nearZ), -.15, .15);
       const phase = state.distance % 7;
       for (let at = -phase; at < far; at += 7) {
         const front = Math.max(nearZ, at);
         const back = Math.min(far, at + 2.7);
         if (front >= back) continue;
         for (const edge of [-roadHalf / 3, roadHalf / 3]) {
-          strip('#f1d8aa', project(edge, back), project(edge, front), -.065, .065);
+          strip('#fff', project(edge, back), project(edge, front), -.065, .065);
         }
       }
     }
@@ -780,7 +795,7 @@
       if (index % 17 === 0 && side === 1) return 'sign';
       if (n < .035) return 'hare';
       if (n < .065) return 'tyre';
-      if (grove < .25) return n < .47 ? 'empty' : n < .84 ? 'cactus' : 'rock';
+      if (grove < .25) return n < .47 ? 'empty' : n < .84 ? 'cactus' : n < .93 ? 'rock' : 'mesa';
       if (n < .12 + grove*.72) {
         const variety = noise(index*3+side);
         return variety < .38 ? 'pine' : variety < .67 ? 'poplar' : 'tree';
@@ -847,6 +862,15 @@
         box('#462e37', -.15, -1.9, .3, 1.9, .07);
         box('#ffce8b', -.2, -1.93, .4, .58, .08);
         box('#f1a86e', -.13, -1.7, .23, .11, .04);
+      } else if (kind === 'mesa') {
+        ctx.scale(1.5, 1.5);
+        oval('#8a5a2a44', .3, 0, 3.4, .3);
+        polygon('#c8884c', [-3,0,-2.6,-1.7,2.6,-1.7,3,0]);
+        polygon('#b4743d', [1.2,0,1.2,-1.7,2.6,-1.7,3,0]);
+        polygon('#d29458', [-2.1,-1.7,-1.8,-3.2,1.8,-3.2,2.1,-1.7]);
+        polygon('#bd7c43', [.7,-1.7,.7,-3.2,1.8,-3.2,2.1,-1.7]);
+        polygon('#dba062', [-1.1,-3.2,-.9,-4.4,.9,-4.4,1.1,-3.2]);
+        polygon('#c4854a', [.3,-3.2,.3,-4.4,.9,-4.4,1.1,-3.2]);
       } else {
         const height = 1.15 + noise(index + 12) * 1.7;
         const span = height * (.78 + noise(index + 32) * .63);
@@ -877,6 +901,70 @@
       ctx.restore();
     }
 
+    // The tumbleweed waits off the road and rolls onto its lane shortly before contact.
+    const rollTime = .55, rollLead = 1.1;
+    function weedX(object) {
+      if (object.from === undefined) object.from = object.lane === 0 ? (Math.random() < .5 ? -1 : 1) : object.lane;
+      const start = object.from * (roadHalf + 4.5) / laneWidth;
+      if (object.rollT0 === undefined) return { x: start, u: 0, start };
+      const u = Math.min(1, (state.elapsed - object.rollT0) / rollTime);
+      return { x: start + (object.lane - start) * (1 - (1 - u) * (1 - u)), u, start };
+    }
+
+    // Rolling ball of green strips, like the original obstacle.
+    function drawTumbleweed(place, object, w) {
+      const R = 1.3;
+      const hop = w.u < 1 ? Math.abs(Math.sin(w.u * Math.PI * 4)) * .3 * (1 - w.u * .6) : 0;
+      ctx.save();
+      ctx.translate(place.x, place.y);
+      ctx.scale(place.scale, place.scale);
+      oval('#6b4a1f55', 0, .03, R * (1.05 - hop * .5), .26);
+      ctx.translate(0, -R - hop);
+      oval('#eef6cc55', 0, 0, R * 1.1, R * 1.1);
+      ctx.rotate((w.x - w.start) * laneWidth / R + noise(object.at) * 6.28);
+      const N = 30;
+      for (let layer = 0; layer < 2; layer++) {
+        const shades = layer ? ['#4d7d58', '#5b8c63', '#456f4f'] : ['#2f5a45', '#3a6b4e', '#356048'];
+        for (let i = 0; i < N; i++) {
+          const angle = (i + layer * .5) / N * Math.PI * 2;
+          const len = R * (layer ? .66 + noise(i + object.at) * .3 : .9 + noise(i * 3 + object.at) * .1);
+          const inner = .14, narrow = .045, wide = .092;
+          polygon(shades[i % 3], [
+            Math.cos(angle - narrow) * inner, Math.sin(angle - narrow) * inner,
+            Math.cos(angle - wide) * len, Math.sin(angle - wide) * len,
+            Math.cos(angle + wide) * len, Math.sin(angle + wide) * len,
+            Math.cos(angle + narrow) * inner, Math.sin(angle + narrow) * inner]);
+        }
+      }
+      oval('#24432f', 0, 0, .2, .2);
+      ctx.restore();
+    }
+
+    // Flat-vector kart seen from behind: helmeted driver, exhausts, big rear tyres.
+    const rivalStyle = 'kart'; // 'coupe' brings back the 296-face mesh
+    const kartPaint = { amber: '#c4302b', blue: '#3d6f9a' };
+    function drawKart(place, color, bounce) {
+      ctx.save();
+      ctx.translate(place.x, place.y - bounce * place.scale);
+      ctx.scale(place.scale, place.scale);
+      oval('#6b4a1f55', 0, .03, 1.4, .22);
+      for (const side of [-1, 1]) {
+        box('#4a171a', side * .98 - .3, -1, .6, 1, .22);
+        box('#6a2629', side * .98 - .3 + (side < 0 ? .06 : .36), -.92, .12, .8, .05);
+        oval('#8d8d92', side * .5, -.62, .15, .13);
+        oval('#3b3538', side * .5, -.62, .08, .07);
+      }
+      box('#6b5a5a', -.9, -.5, 1.8, .13, .05);
+      box(kartPaint[color], -.72, -.82, 1.44, .52, .2);
+      box('#7a2326', -.38, -.74, .76, .26, .08);
+      box('#c98f90', -.55, -1.12, 1.1, .46, .12);
+      box('#e2aaa8', -.34, -1.46, .68, .64, .22);
+      oval('#f4eeee', 0, -1.68, .31, .34);
+      box(kartPaint[color], -.05, -2, .1, .52, .03);
+      oval('#5a2c30', 0, -1.55, .21, .1);
+      ctx.restore();
+    }
+
     function drawRough(project, object, z) {
       const lane = object.lane * laneWidth;
       const nearZ = viewport.depth / (viewport.height*1.07 - viewport.horizon + 2);
@@ -891,13 +979,13 @@
         const right = 1.92 - noise(seed + 11) * .15;
         const a = project(lane, near);
         const b = project(lane, farEdge);
-        strip('#63565a', b, a, left, right);
+        strip(Math.round(offset / 2.4) % 2 ? '#86623a' : '#7a5933', b, a, left, right);
         const crackZ = z + edge + .48;
         if (crackZ <= near || crackZ >= farEdge) continue;
         const crack = project(lane, crackZ);
         const mid = project(lane - .35, crackZ + .42);
         const tip = project(lane + 1.46, crackZ + .16);
-        polygon('#343a40', [crack.x + left * crack.scale, crack.y, mid.x, mid.y,
+        polygon('#4a3320', [crack.x + left * crack.scale, crack.y, mid.x, mid.y,
           tip.x, tip.y, mid.x + .21 * mid.scale, mid.y + .09 * mid.scale]);
       }
     }
@@ -1112,64 +1200,72 @@
         }
         if (!object) {
           for (const side of [-1, 1]) {
-            const x = side * (roadHalf + .9 + noise(index * side) * (index % 4 === 0 ? 1 : 7));
+            const x = side * (roadHalf + .9 + noise(index * side) * (index % 4 === 0 ? 1 : 7) + (roadsideKind(index, side) === 'mesa' ? 16 : 0));
             drawMarker(project(x, z), side, index);
           }
           continue;
         }
         if (object.type === 'rock') {
-          drawRock(project(object.lane * laneWidth, z), object);
+          const w = weedX(object);
+          if (object.rollT0 !== undefined) drawTumbleweed(project(w.x * laneWidth, z), object, w);
         } else {
-          drawCar(project, z, object.lane, cars[object.color], 0, .014 * Math.sin(state.elapsed * 49));
+          if (rivalStyle === 'kart') drawKart(project(object.lane * laneWidth, z), object.color, .014 * Math.sin(state.elapsed * 49));
+          else drawCar(project, z, object.lane, cars[object.color], 0, .014 * Math.sin(state.elapsed * 49));
         }
       }
       ctx.restore();
     }
 
     function drawCockpit() {
-      const {width:w, height:h} = viewport;
-      const wheel = Math.min(w*.205,h*.20);
+      const { width: w, height: h } = viewport;
+      const W = Math.min(w * .205, h * .20), cx = w / 2;
       const turn = state.targetLane - state.lane;
-      const bump = (state.shake*2.7 + (state.onRough ? .85 : .22)) * Math.sin(state.elapsed*49);
+      const bump = (state.shake * 2.7 + (state.onRough ? .85 : .22)) * Math.sin(state.elapsed * 49);
       ctx.save();
-      ctx.translate(0,bump);
-      // The bonnet and the dashboard stay attached to the driver's seat.
-      ctx.fillStyle = '#32796e';
+      ctx.translate(0, bump);
+      for (const side of [-1, 1]) {
+        box('#4a171a', cx + side * 2.05 * W - .32 * W, h - 1.55 * W, .64 * W, 1.7 * W, .24 * W);
+        box('#6a2629', cx + side * 2.05 * W + (side < 0 ? -.2 : .08) * W, h - 1.4 * W, .12 * W, 1.2 * W, .05 * W);
+      }
+      ctx.fillStyle = '#c4302b';
       ctx.beginPath();
-      ctx.moveTo(-2,h); ctx.quadraticCurveTo(w*.07,h*.89,w*.24,h*.861);
-      ctx.bezierCurveTo(w*.39,h*.838,w*.68,h*.841,w*.81,h*.873);
-      ctx.quadraticCurveTo(w*.94,h*.895,w+2,h); ctx.fill();
-      polygon('#85b7a0',[w*.21,h*.884,w*.29,h*.86,w*.38,h*.852,w*.28,h*.884]);
-      polygon('#c6d995',[w*.464,h*.849,w*.494,h*.847,w*.49,h*.91,w*.442,h*.91]);
-      ctx.fillStyle='#192628';
-      ctx.beginPath(); ctx.moveTo(-2,h*.925);
-      ctx.bezierCurveTo(w*.23,h*.873,w*.76,h*.873,w+2,h*.925);
-      ctx.lineTo(w+2,h+6); ctx.lineTo(-2,h+6); ctx.fill();
-      const cx=w*.5, cy=h-wheel*.31;
-      ctx.fillStyle = '#101c1f';
-      ctx.beginPath();
-      ctx.ellipse(cx,h*.95,wheel*.75,wheel*.37,0,Math.PI,2*Math.PI);
+      ctx.moveTo(cx - 1.75 * W, h + 4);
+      ctx.bezierCurveTo(cx - 1.7 * W, h - .9 * W, cx - 1.2 * W, h - 1.2 * W, cx - .55 * W, h - 1.25 * W);
+      ctx.lineTo(cx + .55 * W, h - 1.25 * W);
+      ctx.bezierCurveTo(cx + 1.2 * W, h - 1.2 * W, cx + 1.7 * W, h - .9 * W, cx + 1.75 * W, h + 4);
       ctx.fill();
-      const rpm = Math.round(7*state.speed/race.max);
-      for (let i=0;i<7;i++) {
-        const lit = state.mode !== 'countdown' && i < rpm;
-        box(lit ? (i>4?'#dfb768':'#81ad91'):'#384a48',cx+(i-3.5)*wheel*.114,h*.933,wheel*.084,wheel*.045,1);
+      oval('#2f2a2d', cx, h - .1 * W, 1.05 * W, .8 * W);
+      oval('#4b4244', cx, h - .05 * W, .8 * W, .6 * W);
+      ctx.translate(cx, h - .55 * W);
+      ctx.rotate(turn * .36);
+      ctx.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        ctx.strokeStyle = '#d9a4a1'; ctx.lineWidth = .42 * W;
+        ctx.beginPath(); ctx.moveTo(side * .8 * W, .05 * W); ctx.lineTo(side * 1.15 * W, 1.3 * W); ctx.stroke();
       }
-      ctx.translate(cx,cy);
-      ctx.rotate(turn*.36);
-      function arc(radius,from,to,color,thickness) {
-        ctx.beginPath(); ctx.arc(0,0,radius,from,to);
-        ctx.strokeStyle=color; ctx.lineWidth=thickness; ctx.lineCap='round'; ctx.stroke();
+      ctx.strokeStyle = '#b39797'; ctx.lineWidth = .2 * W;
+      ctx.beginPath();
+      ctx.moveTo(-.95 * W, -.5 * W); ctx.lineTo(-.25 * W, -.1 * W);
+      ctx.moveTo(.95 * W, -.5 * W); ctx.lineTo(.25 * W, -.1 * W);
+      ctx.stroke();
+      oval('#8a7272', 0, 0, .47 * W, .42 * W);
+      oval('#5d4a4c', 0, .02 * W, .42 * W, .37 * W);
+      ctx.fillStyle = '#fff';
+      ctx.font = `700 ${.34 * W}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(Math.round(state.speed)), 0, .03 * W);
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(side * .95 * W, -.52 * W);
+        ctx.rotate(side * .35);
+        box('#15110f', -.1 * W, -.26 * W, .2 * W, .52 * W, .06 * W);
+        ctx.restore();
+        oval('#dcaaa8', side * .9 * W, -.38 * W, .27 * W, .36 * W);
+        oval('#efc7c3', side * .84 * W, -.5 * W, .1 * W, .14 * W);
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = .06 * W;
+        ctx.beginPath(); ctx.ellipse(side * .86 * W, .2 * W, .3 * W, .1 * W, side * .4, 0, Math.PI * 2); ctx.stroke();
       }
-      arc(wheel,0,Math.PI*2,'#0e191a',wheel*.22);
-      arc(wheel*.99,Math.PI*1.06,Math.PI*1.94,'#3d5050',wheel*.13);
-      arc(wheel*1.052,Math.PI*1.17,Math.PI*1.79,'#72817a',wheel*.022);
-      for (const side of [-1,1]) {
-        polygon('#586b67',[side*wheel*.94,-wheel*.23,side*wheel*.87,-wheel*.04,side*wheel*.30,wheel*.14,side*wheel*.23,-wheel*.1]);
-      }
-      oval('#243435',0,0,wheel*.39,wheel*.27);
-      polygon('#91bba0',[-wheel*.10,-wheel*.07,0,-wheel*.14,wheel*.10,-wheel*.07,0,-wheel*.01]);
-      arc(wheel,1.477*Math.PI,1.523*Math.PI,'#e1e892',wheel*.16);
       ctx.restore();
     }
 
