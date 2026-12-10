@@ -187,11 +187,12 @@
     .lanes .roll.from-left::after { right: calc(var(--k) * -8px); border-left: calc(var(--k) * 8px) solid #111; border-right: 0; }
     .lanes .roll.from-right::after { left: calc(var(--k) * -8px); border-right: calc(var(--k) * 8px) solid #111; border-left: 0; }
     .warning .caption { color: #222; font-size: calc(var(--k) * .3rem); text-transform: none; letter-spacing: 0; font-weight: 700; line-height: 1.15; }
-    @media (max-aspect-ratio: 1/1) {
-      :root { --k: 2.4; }
+    @media (max-aspect-ratio: 1/1) and (max-width: 600px), (max-height: 480px) {
+      :root { --k: 1.2; }
       .lanes span { height: calc(var(--k) * 26px); font-size: calc(var(--k) * 1.25rem); }
-      .warning .caption { font-size: .72rem; }
+      .warning .caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     }
+    @media (max-height: 480px) and (min-aspect-ratio: 1/1) { :root { --k: 1; } }
     .instruments .speed { display: none; }
     #trophy { background: #172725eb; border: 1px solid var(--edge); border-radius: 12px; width: 46px; height: 48px; font-size: 1.3rem; color: var(--ink); }
     .sc { display: grid; grid-template-columns: 1.1fr .7fr 1fr 1.6fr; gap: 6px; align-items: center; padding: 9px 4px; border-bottom: 1px solid var(--edge); }
@@ -771,7 +772,7 @@
     }
 
     // Hill size as a share of screen height per unit of hillHeight, measured at 150 m ahead (so it looks the same on every screen).
-    const reliefFrac = .11, reliefRef = 150;
+    const reliefFrac = .055, reliefRef = 150;
     function hillSlope(at) {
       return Math.cos(at/175)/175 + .32*Math.cos(at/81)/81;
     }
@@ -815,13 +816,14 @@
 
     function drawRoad(project) {
       // Sample more densely near the camera, where curvature is most visible.
-      const nearZ = viewport.depth / (viewport.height*1.07 - viewport.horizon + 2);
+      const nearZ = viewport.depth / (viewport.height*1.25 - viewport.horizon + 2);
       const samples = [];
       let crest = Infinity;
       const addSample = z => { const p = project(0, z); crest = Math.min(crest, p.y); p.y = crest; p.z = z; samples.push(p); };
       for (let z = nearZ; z < far; z += Math.max(.45, z * .024)) addSample(z);
       addSample(far);
       roadSamples = samples;
+      viewport.hazeShift = Math.max(-viewport.height * .25, Math.min(0, crest - viewport.horizon));
       // A hill taller than the horizon: the terrain beside the road rises to the same crest line.
       if (crest < viewport.horizon) {
         ctx.fillStyle = '#e4bd50';
@@ -1032,7 +1034,7 @@
 
     function drawRough(project, object, z) {
       const lane = object.lane * laneWidth;
-      const nearZ = viewport.depth / (viewport.height*1.07 - viewport.horizon + 2);
+      const nearZ = viewport.depth / (viewport.height*1.25 - viewport.horizon + 2);
       // Paint each transverse crack at a fixed position within the patch.
       for (let offset = object.length; offset > 0; offset -= 2.4) {
         const edge = Math.max(0, offset - 2.4);
@@ -1210,7 +1212,9 @@
     function atmosphericPerspective() {
       const { width, height, horizon, depth, mist, distantBand, blurTop, blurHeight } = viewport;
       const small = distantBand.getContext('2d');
-      small.drawImage(canvas, 0, blurTop * canvas.height / height, canvas.width,
+      // The band is copied from screen coordinates, so it must include the camera pitch and the skyline shift.
+      const shift = viewport.hazeShift || 0, ratio = canvas.height / height;
+      small.drawImage(canvas, 0, Math.max(0, (blurTop + (viewport.pitch || 0) + shift) * ratio), canvas.width,
         blurHeight * canvas.height / height, 0, 0, distantBand.width, distantBand.height);
       small.globalCompositeOperation = 'destination-in';
       small.fillStyle = viewport.feather;
@@ -1218,10 +1222,13 @@
       small.globalCompositeOperation = 'source-over';
       ctx.save();
       ctx.globalAlpha = .58;
-      ctx.drawImage(distantBand, 0, blurTop, width, blurHeight);
+      ctx.drawImage(distantBand, 0, blurTop + shift, width, blurHeight);
       ctx.restore();
+      ctx.save();
+      ctx.translate(0, shift);
       ctx.fillStyle = mist;
       ctx.fillRect(0, viewport.mistTop, width, horizon + depth / 52 - viewport.mistTop);
+      ctx.restore();
     }
 
     function drawAlongRoad(project) {
@@ -1339,7 +1346,10 @@
       const { width, height, focal } = viewport;
       const margin = width * .28;
       ctx.save();
-      const pitch = hillSlope(state.distance) * height * reliefFrac * reliefRef * .6;
+      ctx.fillStyle = '#b3ecd7';
+      ctx.fillRect(0, 0, width, height);
+      const pitch = hillSlope(state.distance) * height * reliefFrac * reliefRef * .9;
+      viewport.pitch = pitch;
       ctx.translate(0,pitch);
       ctx.drawImage(viewport.backdrop, -margin - focal * heading(state.distance), -height*.06, width + 2 * margin, height*1.12);
       const project = projection();
