@@ -187,6 +187,11 @@
     .lanes .roll.from-left::after { right: calc(var(--k) * -8px); border-left: calc(var(--k) * 8px) solid #111; border-right: 0; }
     .lanes .roll.from-right::after { left: calc(var(--k) * -8px); border-right: calc(var(--k) * 8px) solid #111; border-left: 0; }
     .warning .caption { color: #222; font-size: calc(var(--k) * .3rem); text-transform: none; letter-spacing: 0; font-weight: 700; line-height: 1.15; }
+    @media (max-aspect-ratio: 1/1) {
+      :root { --k: 2.4; }
+      .lanes span { height: calc(var(--k) * 26px); font-size: calc(var(--k) * 1.25rem); }
+      .warning .caption { font-size: .72rem; }
+    }
     .instruments .speed { display: none; }
     #trophy { background: #172725eb; border: 1px solid var(--edge); border-radius: 12px; width: 46px; height: 48px; font-size: 1.3rem; color: var(--ink); }
     .sc { display: grid; grid-template-columns: 1.1fr .7fr 1fr 1.6fr; gap: 6px; align-items: center; padding: 9px 4px; border-bottom: 1px solid var(--edge); }
@@ -765,6 +770,11 @@
       return (course(base + 1) - course(base - 1)) / 2;
     }
 
+    // Hill size as a share of screen height per unit of hillHeight, measured at 150 m ahead (so it looks the same on every screen).
+    const reliefFrac = .11, reliefRef = 150;
+    function hillSlope(at) {
+      return Math.cos(at/175)/175 + .32*Math.cos(at/81)/81;
+    }
     function hillHeight(at) {
       return Math.sin(at/175) + .32*Math.sin(at/81);
     }
@@ -778,11 +788,12 @@
       const elevation = hillHeight(base);
       const tangent = heading(base);
       const camera = state.lane * laneWidth;
-      const { width, horizon, depth, focal } = viewport;
+      const { width, height, horizon, depth, focal } = viewport;
+      const lift = height * reliefFrac * reliefRef / depth;
       return (x, z) => {
         const curve = course(base + z) - center - tangent * z;
         const scale = focal / z;
-        return { x: width / 2 + (x + curve - camera) * scale, y: horizon + depth / z * (1 - .32*(hillHeight(base+z)-elevation)), scale };
+        return { x: width / 2 + (x + curve - camera) * scale, y: horizon + depth / z * (1 - lift*(hillHeight(base+z)-elevation)), scale };
       };
     }
 
@@ -811,6 +822,11 @@
       for (let z = nearZ; z < far; z += Math.max(.45, z * .024)) addSample(z);
       addSample(far);
       roadSamples = samples;
+      // A hill taller than the horizon: the terrain beside the road rises to the same crest line.
+      if (crest < viewport.horizon) {
+        ctx.fillStyle = '#e4bd50';
+        ctx.fillRect(-viewport.width, crest, viewport.width * 3, viewport.height * 1.3 - crest);
+      }
       function ribbon(color, left, right) {
         ctx.fillStyle = color;
         ctx.beginPath();
@@ -1323,7 +1339,7 @@
       const { width, height, focal } = viewport;
       const margin = width * .28;
       ctx.save();
-      const pitch = hillPitch(state.distance) * height;
+      const pitch = hillSlope(state.distance) * height * reliefFrac * reliefRef * .6;
       ctx.translate(0,pitch);
       ctx.drawImage(viewport.backdrop, -margin - focal * heading(state.distance), -height*.06, width + 2 * margin, height*1.12);
       const project = projection();
